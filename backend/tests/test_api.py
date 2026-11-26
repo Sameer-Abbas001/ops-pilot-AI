@@ -15,6 +15,35 @@ async def test_health():
 
 
 @pytest.mark.asyncio
+async def test_convert_documents_accepts_chat_multipart_uploads():
+    report = "Checkout returned HTTP 503 after deployment."
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post(
+            "/api/v1/documents/convert",
+            files=[
+                ("files", ("incident.txt", report.encode(), "text/plain")),
+                ("files", ("metrics.csv", b"service,status\ncheckout,503\n", "text/csv")),
+            ],
+        )
+    assert r.status_code == 200
+    documents = r.json()["documents"]
+    assert [document["filename"] for document in documents] == ["incident.txt", "metrics.csv"]
+    assert documents[0]["markdown"] == report
+    assert documents[0]["characters"] == len(report)
+    assert "| checkout | 503 |" in r.json()["combined_markdown"]
+
+
+@pytest.mark.asyncio
+async def test_convert_documents_rejects_unsupported_file_type():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.post(
+            "/api/v1/documents/convert",
+            files={"files": ("incident.zip", b"example", "application/zip")},
+        )
+    assert r.status_code == 415
+
+
+@pytest.mark.asyncio
 async def test_analyze_requires_auth():
     """Incident analyze endpoint should return 401 without auth."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:

@@ -44,7 +44,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.30",
     "sse-starlette>=2.1.0",
     "uvicorn[standard]>=0.29.0",
-    "markitdown>=0.1.6",
+    "markitdown[docx,pdf,pptx,xls,xlsx]>=0.1.6",
     "bcrypt>=5.0.0",
 ]
 

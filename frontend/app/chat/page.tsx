@@ -224,7 +224,7 @@ function newSession(): ChatSessionLocal {
       {
         role: "assistant",
         content:
-          "Ops-Pilot is ready. Paste an incident summary or upload supported documents: PDF, DOC, DOCX, PPT, PPTX, XLS, XLSX, HTML, Markdown, CSV, and TXT. Uploaded documents are converted to markdown by the Document Processor and sent with the same chat turn.",
+          "Paste an incident summary or attach a PDF, DOCX, PPTX, XLS, XLSX, HTML, Markdown, CSV, or TXT file.",
       },
     ],
     explainabilityEvents: [],
@@ -1762,7 +1762,7 @@ export default function ChatPage() {
               ref={fileRef}
               type="file"
               multiple
-              accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.html,.htm,.md,.txt,.csv"
+              accept=".pdf,.docx,.pptx,.xls,.xlsx,.html,.htm,.md,.markdown,.txt,.csv"
               onChange={handleFiles}
               className="hidden"
             />
