@@ -16,7 +16,7 @@ FastAPI · LangGraph · CrewAI · LangChain · Neo4j · PostgreSQL · Redis · C
 - [Authentication and Authorization](#authentication-and-authorization)
 - [Security Guardrails](#security-guardrails)
 - [MCP Integrations](#mcp-integrations)
-- [LLM Provider Selection](#llm-provider-selection)
+- [Ollama Configuration](#ollama-configuration)
 - [API Structure](#api-structure)
 - [Alembic Migrations](#alembic-migrations)
 - [Celery Periodic Tasks](#celery-periodic-tasks)
@@ -43,17 +43,19 @@ cp .env.example .env
 Minimum required fields in `.env`:
 
 ```
-OPENAI_API_KEY=sk-...
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+LLM_MODEL=qwen2.5:7b
 SECRET_KEY=<output of: openssl rand -hex 32>
 ```
+
+For a backend running directly on your machine, use `localhost` as the database and Redis host in `POSTGRES_URL`, `NEO4J_URI`, `REDIS_URL`, `CELERY_BROKER_URL`, and `CELERY_RESULT_BACKEND`.
 
 ### 3. Start infrastructure
 
 ```
-docker compose up -d postgres neo4j redis
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis ollama
+docker compose exec ollama ollama pull qwen2.5:7b
 ```
-
-Neo4j needs approximately 20 seconds to fully boot before migrations can run.
 
 ### 4. Run database migrations
 
@@ -67,7 +69,7 @@ uv run alembic upgrade head
 uv run python -m app.db.neo4j_seed
 ```
 
-This creates a full sample service dependency topology including Service, Deployment, Incident, Runbook, Team, and ConfigChange nodes with realistic relationships for a microservices e-commerce stack.
+The demo seed first clears existing graph data, then creates a sample service dependency topology including Service, Deployment, Incident, Runbook, Team, and ConfigChange nodes with realistic relationships for a microservices e-commerce stack.
 
 ### 6. Start the API server
 
@@ -97,12 +99,9 @@ uv run pytest tests/ -v
 | Variable                      | Required | Default              | Description                                    |
 | ----------------------------- | -------- | -------------------- | ---------------------------------------------- |
 | `SECRET_KEY`                  | Yes      | —                    | JWT signing secret (`openssl rand -hex 32`)    |
-| `OPENAI_API_KEY`              | Yes\*    | —                    | Required when `LLM_PROVIDER=openai`            |
-| `ANTHROPIC_API_KEY`           | Yes\*    | —                    | Required when `LLM_PROVIDER=anthropic`         |
-| `GOOGLE_API_KEY`              | Yes\*    | —                    | Required when `LLM_PROVIDER=google`            |
-| `LLM_PROVIDER`                | No       | `openai`             | LLM backend: `openai` / `anthropic` / `google` |
-| `LLM_MODEL`                   | No       | `gpt-4o`             | Model name for the selected provider           |
-| `DATABASE_URL`                | No       | Docker postgres DSN  | PostgreSQL async connection string             |
+| `OLLAMA_BASE_URL`             | No       | `http://127.0.0.1:11434` | Ollama server URL                              |
+| `LLM_MODEL`                   | No       | `qwen2.5:7b`         | Installed Ollama model                         |
+| `POSTGRES_URL`                | No       | Docker postgres DSN  | PostgreSQL async connection string             |
 | `NEO4J_URI`                   | No       | `bolt://neo4j:7687`  | Neo4j bolt connection URI                      |
 | `NEO4J_USERNAME`              | No       | `neo4j`              | Neo4j username                                 |
 | `NEO4J_PASSWORD`              | No       | `password`           | Neo4j password                                 |
@@ -148,7 +147,7 @@ backend/
     core/
       base_agent.py         BaseAgent abstract class all agents extend
       guardrails.py         Input sanitisation, injection detection, PII scrubbing
-      llm.py                LLM factory — resolves provider and model at startup
+      llm.py                LLM factory — builds an Ollama chat client
       security.py           JWT encode/decode, bcrypt hashing, token verification
       utils.py              Shared utility functions
     db/
@@ -664,19 +663,11 @@ The Ops Inspector server is started automatically by the `MCPClientManager` as a
 
 ---
 
-## LLM Provider Selection
+## Ollama Configuration
 
-The LLM is initialised once at startup in `app/core/llm.py` and shared across all agents.
+Set `OLLAMA_BASE_URL` to the Ollama server URL and `LLM_MODEL` to a model installed on that server. The main agents and the CrewAI incident analysis use the same model through Ollama's chat completions API. Restart the API to apply changes.
 
-```
-LLM_PROVIDER=openai       → ChatOpenAI(model=LLM_MODEL)
-LLM_PROVIDER=anthropic    → ChatAnthropic(model=LLM_MODEL)
-LLM_PROVIDER=google       → ChatGoogleGenerativeAI(model=LLM_MODEL)
-```
-
-All agents use `self.llm.with_structured_output(PydanticModel)` which instructs the LLM to return JSON conforming to the Pydantic schema. This eliminates manual JSON parsing and provides full type safety.
-
----
+For AWS, follow the [EC2 deployment guide](../deploy/aws/README.md).
 
 ## API Structure
 
@@ -691,7 +682,7 @@ app/api/routes/
     chat.py                  /api/v1/chat/ CRUD + messages + executions
     stream.py                /api/v1/stream/incident (SSE)
     health.py                /health (liveness + DB connectivity)
-    settings.py              /api/v1/settings (LLM config per user)
+    settings.py              /api/v1/settings (active Ollama model and integration preferences)
 ```
 
 ---

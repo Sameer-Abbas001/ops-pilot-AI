@@ -3,6 +3,19 @@ import { z } from "zod";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+export interface RuntimeSettings {
+  llm_model: string;
+  runtime_integration_settings: boolean;
+  github_token_set: boolean;
+  terraform_token_set: boolean;
+}
+
+export async function getRuntimeSettings(): Promise<RuntimeSettings> {
+  return handleResponse<RuntimeSettings>(
+    await fetch(`${API}/api/v1/settings/`),
+  );
+}
+
 export function getAccessToken(): string | undefined {
   return Cookies.get("access_token");
 }

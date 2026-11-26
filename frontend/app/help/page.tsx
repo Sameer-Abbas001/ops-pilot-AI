@@ -4,7 +4,6 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   CheckCircle2,
-  FileText,
   GitBranch,
   HelpCircle,
   Network,
@@ -30,7 +29,7 @@ const sections = [
   {
     title: "Connect repo context",
     icon: GitBranch,
-    text: "Set a GitHub token and default repository in Settings so Repo Scanner can inspect recent commits, PRs, and releases.",
+    text: "Configure the GitHub integration so Repo Scanner can inspect recent commits, PRs, and releases.",
   },
   {
     title: "Use graph evidence",
@@ -40,8 +39,8 @@ const sections = [
 ];
 
 const checklist = [
-  "Backend API is running and reachable from NEXT_PUBLIC_API_URL.",
-  "LLM provider and API key are saved in Settings.",
+  "Backend API is reachable through the configured app URL.",
+  "The server administrator has installed the Ollama model shown in Settings.",
   "GitHub repository is configured for Repo Scanner.",
   "Incident text includes service names and approximate time window.",
   "Operators validate remediation before running production changes.",

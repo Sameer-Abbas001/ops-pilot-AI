@@ -283,13 +283,7 @@ All API calls use a JWT Bearer token stored in an HTTP-only cookie (set by the b
 
 ## Settings and LLM Configuration
 
-The `/settings` page allows users to configure their LLM provider at runtime without a server restart:
-
-- **Provider**: `openai`, `anthropic`, or `google`
-- **Model**: any model string valid for the selected provider (e.g. `gpt-4o`, `claude-3-5-sonnet-20241022`, `gemini-1.5-pro`)
-- **API Key**: stored encrypted server-side and used only for that user's requests
-
-Settings are persisted in the backend database and loaded per-user on each request via the settings API.
+The `/settings` page shows the active Ollama model. Set the server's `LLM_MODEL` and `OLLAMA_BASE_URL` to change it, then restart the backend. The AWS deployment also manages GitHub and Terraform integration settings on the server.
 
 ---
 
@@ -390,16 +384,7 @@ Test files:
 
 ## Docker
 
-```bash
-# Build and run via root docker-compose
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up frontend
-
-# Build the production image standalone
-docker build -t ops-pilot-frontend .
-docker run -p 3000:3000 -e NEXT_PUBLIC_API_URL=http://localhost:8000 ops-pilot-frontend
-```
-
-The `Dockerfile` uses a multi-stage build: Node 20 Alpine for building, Node 20 Alpine for serving. The production image runs `next start` on port 3000.
+The local `Dockerfile` runs the development server. The [AWS EC2 deployment](../deploy/aws/README.md) builds a separate production image on Node 24 and serves it behind Caddy.
 
 ---
 
@@ -407,7 +392,7 @@ The `Dockerfile` uses a multi-stage build: Node 20 Alpine for building, Node 20 
 
 | Variable              | Required | Description                                     |
 | --------------------- | -------- | ----------------------------------------------- |
-| `NEXT_PUBLIC_API_URL` | Yes      | Backend base URL (e.g. `http://localhost:8000`) |
+| `NEXT_PUBLIC_API_URL` | No       | Build-time API base URL. Defaults to `http://localhost:8000`. The AWS image uses an empty value for same-origin requests. |
 
 ---
 

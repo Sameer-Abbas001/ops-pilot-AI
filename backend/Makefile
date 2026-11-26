@@ -8,8 +8,7 @@ down:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml down
 
 prod:
-	docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-	docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+	docker compose --env-file ../.aws.env -f ../compose.aws.yml up --build -d --wait --wait-timeout 1800
 
 migrate:
 	docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm backend alembic upgrade head

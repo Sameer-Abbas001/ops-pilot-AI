@@ -2,10 +2,10 @@ from pydantic import BaseModel
 
 
 class LLMConfigPayload(BaseModel):
-    provider: str = "openai"
+    provider: str = "ollama"
     api_key: str = ""
     base_url: str = ""
-    model_name: str = "gpt-4o"
+    model_name: str = "qwen2.5:7b"
     temperature: float = 0.0
     max_retries: int = 3
 

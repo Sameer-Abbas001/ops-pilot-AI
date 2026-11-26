@@ -21,14 +21,16 @@ COPY pyproject.toml uv.lock* ./
 ENV UV_LINK_MODE=copy
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --no-dev --no-install-project
+    uv sync --locked --no-dev --no-install-project
 
 COPY --chown=appuser:appgroup . .
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --no-dev
+    uv sync --locked --no-dev
 
-RUN .venv/bin/python -m spacy download en_core_web_sm
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --python .venv/bin/python \
+    "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl"
 
 RUN mkdir -p /app/run /app/logs \
  && chown -R appuser:appgroup /app/run /app/logs

@@ -1,0 +1,225 @@
+name: ops-pilot-aws
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  image: ops-pilot-backend:aws
+  build: ./backend
+  networks: [data]
+  logging: *logging
+  environment:
+    POSTGRES_URL: postgresql+asyncpg://opspilot:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .aws.env}@postgres:5432/opspilot
+    NEO4J_URI: bolt://neo4j:7687
+    NEO4J_USERNAME: neo4j
+    NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .aws.env}
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/1
+    OLLAMA_BASE_URL: http://ollama:11434
+    LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
+    LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-600}
+    SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .aws.env}
+    APP_SECRETS_KEY: ${APP_SECRETS_KEY:?Set APP_SECRETS_KEY in .aws.env}
+    ALLOWED_ORIGINS: https://${APP_DOMAIN:?Set APP_DOMAIN in .aws.env}
+    ENABLE_RUNTIME_INTEGRATION_SETTINGS: "false"
+    LOG_TO_FILE: "false"
+    OTEL_SDK_DISABLED: "true"
+    GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}
+    GITHUB_OAUTH_CLIENT_SECRET: ${GITHUB_OAUTH_CLIENT_SECRET:-}
+    GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+    GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+    GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    TERRAFORM_CLOUD_TOKEN: ${TERRAFORM_CLOUD_TOKEN:-}
+    TERRAFORM_WORKSPACE: ${TERRAFORM_WORKSPACE:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks: [data]
+    logging: *logging
+    environment:
+      POSTGRES_DB: opspilot
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .aws.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "opspilot", "-d", "opspilot"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  neo4j:
+    image: neo4j:5.18
+    restart: unless-stopped
+    networks: [data]
+    logging: *logging
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .aws.env}
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512m
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -a bolt://127.0.0.1:7687 -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [data]
+    logging: *logging
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    restart: unless-stopped
+    networks: [data]
+    logging: *logging
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ollama-model:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:latest}
+    restart: "no"
+    networks: [data]
+    logging: *logging
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-qwen2.5:7b}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ['ollama show "$$LLM_MODEL" >/dev/null 2>&1 || exec ollama pull "$$LLM_MODEL"']
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    networks: [edge, data]
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips=*
+      - --no-access-log
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ollama-model:
+        condition: service_completed_successfully
+
+  celery-worker:
+    <<: *backend
+    restart: unless-stopped
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info", "--concurrency=1"]
+    healthcheck:
+      disable: true
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  celery-beat:
+    <<: *backend
+    restart: unless-stopped
+    command: ["celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info", "--schedule=/app/run/celerybeat-schedule"]
+    healthcheck:
+      disable: true
+    volumes:
+      - celery_beat_data:/app/run
+    depends_on:
+      celery-worker:
+        condition: service_started
+
+  frontend:
+    image: ops-pilot-frontend:aws
+    build:
+      context: ./frontend
+      dockerfile: ../deploy/aws/frontend.Dockerfile
+    restart: unless-stopped
+    networks: [edge]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => {if (!r.ok) process.exit(1)}).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks: [edge]
+    logging: *logging
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in .aws.env}
+      APP_ALLOWED_CIDRS: ${APP_ALLOWED_CIDRS:?Set APP_ALLOWED_CIDRS in .aws.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+networks:
+  edge:
+  data:
+
+volumes:
+  postgres_data:
+  neo4j_data:
+  redis_data:
+  ollama_data:
+  celery_beat_data:
+  caddy_data:
+  caddy_config:

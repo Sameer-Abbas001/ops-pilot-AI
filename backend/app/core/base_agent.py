@@ -35,7 +35,6 @@ class BaseAgent(abc.ABC):
     Args:
         agent_name:  Matches the agent's folder under ``app/agents/``.
                      Used to load ``prompts.yaml`` and prefix log messages.
-        provider:    LLM provider override (``"openai"``, ``"anthropic"``, ``"google"``).
         model_name:  Model override.
         temperature: Temperature override.
         streaming:   Streaming override.
@@ -46,7 +45,6 @@ class BaseAgent(abc.ABC):
         self,
         agent_name: str,
         *,
-        provider: str | None = None,
         model_name: str | None = None,
         temperature: float | None = None,
         streaming: bool | None = None,
@@ -54,7 +52,6 @@ class BaseAgent(abc.ABC):
     ) -> None:
         self.agent_name = agent_name
         self.llm: BaseChatModel = get_llm(
-            provider=provider,
             model_name=model_name,
             temperature=temperature,
             streaming=streaming,
@@ -80,7 +77,7 @@ class BaseAgent(abc.ABC):
             chain = self._build_chain(MyOutputSchema)
             result: MyOutputSchema = await chain.ainvoke(messages)
         """
-        return self.llm.with_structured_output(output_schema, method="function_calling")
+        return self.llm.with_structured_output(output_schema, method="json_schema")
 
     # Logging
     def _log(self, msg: str, level: str = "info") -> None:

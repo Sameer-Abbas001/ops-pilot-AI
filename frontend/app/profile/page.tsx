@@ -8,15 +8,6 @@ import { clearTokens, getAccessToken, getMe, UserPublic } from "../lib/apis";
 import NavBar from "../components/NavBar";
 import PageFooter from "../components/PageFooter";
 
-type LLMConfig = {
-  provider: string;
-  api_key: string;
-  base_url: string;
-  model_name: string;
-  temperature: number;
-  max_retries: number;
-};
-
 type GitHubConfig = {
   github_token: string;
   github_repo: string;
@@ -41,21 +32,12 @@ function mask(value: string) {
 export default function ProfilePage() {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
-  const [llm, setLlm] = useState<LLMConfig>({
-    provider: "openai",
-    api_key: "",
-    base_url: "",
-    model_name: "gpt-4o",
-    temperature: 0,
-    max_retries: 3,
-  });
   const [github, setGithub] = useState<GitHubConfig>({
     github_token: "",
     github_repo: "",
   });
 
   useEffect(() => {
-    setLlm(readJson("ops_pilot_llm_config", llm));
     setGithub(readJson("ops_pilot_github_config", github));
 
     if (!getAccessToken()) {
@@ -149,32 +131,12 @@ export default function ProfilePage() {
                 <KeyRound size={17} className="text-plasma" />
                 <h2 className="font-display font-semibold">LLM Settings</h2>
               </div>
-              <div className="space-y-3 text-sm font-mono">
-                <p>
-                  <span className="text-chrome-dim">Provider:</span>{" "}
-                  {llm.provider}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">Model:</span>{" "}
-                  {llm.model_name}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">API key:</span>{" "}
-                  {mask(llm.api_key)}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">Base URL:</span>{" "}
-                  {llm.base_url || "Default"}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">Temperature:</span>{" "}
-                  {llm.temperature}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">Max retries:</span>{" "}
-                  {llm.max_retries}
-                </p>
-              </div>
+              <p className="text-sm font-mono text-chrome-dim">
+                Ops-Pilot uses the server&apos;s Ollama model.{" "}
+                <Link href="/settings" className="text-plasma hover:underline">
+                  View active model
+                </Link>
+              </p>
             </section>
 
             <section className="bg-surface-1 border border-border-1 rounded-xl p-6">

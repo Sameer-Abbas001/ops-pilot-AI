@@ -35,13 +35,20 @@ def _get_presidio_engines() -> tuple[Any | None, Any | None]:
 
     try:
         from presidio_analyzer import AnalyzerEngine
+        from presidio_analyzer.nlp_engine import NlpEngineProvider
         from presidio_anonymizer import AnonymizerEngine
     except ImportError:
         _PRESIDIO_AVAILABLE = False
         logger.warning("[Guardrails] presidio not installed - using regex PII fallback")
         return None, None
 
-    _analyzer = AnalyzerEngine()
+    nlp_engine = NlpEngineProvider(
+        nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+        }
+    ).create_engine()
+    _analyzer = AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
     _anonymizer = AnonymizerEngine()
     return _analyzer, _anonymizer
 

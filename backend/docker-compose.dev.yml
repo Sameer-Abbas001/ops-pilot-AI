@@ -12,6 +12,10 @@ services:
     ports:
       - "6379:6379"
 
+  ollama:
+    ports:
+      - "127.0.0.1:11434:11434"
+
   backend:
     volumes:
       - ./app:/app/app

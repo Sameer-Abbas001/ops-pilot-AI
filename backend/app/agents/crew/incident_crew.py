@@ -9,6 +9,7 @@ Two agents run sequentially:
 from __future__ import annotations
 
 from crewai import Agent, Crew, Process, Task
+from crewai.llms.providers.openai.completion import OpenAICompletion
 
 from settings import settings
 from logger import logger
@@ -16,34 +17,21 @@ from logger import logger
 from .utils import WebSearchTool
 
 
-def _crewai_llm_string() -> str:
-    """
-    Return a CrewAI-compatible LLM identifier string.
-
-    CrewAI's Agent.llm must be a plain string (e.g. 'openai/gpt-4o',
-    'anthropic/claude-3-5-sonnet-20241022') or a CrewAI BaseLLM instance.
-    LangChain BaseChatModel objects are NOT accepted.
-    """
-    provider = settings.LLM_PROVIDER.lower()
-    model = settings.LLM_MODEL
-
-    if provider == "openai":
-        return f"openai/{model}"
-    if provider == "anthropic":
-        return f"anthropic/{model or settings.ANTHROPIC_MODEL}"
-    if provider == "google":
-        return f"google/{model or settings.GOOGLE_MODEL}"
-
-    raise ValueError(
-        f"Unsupported LLM_PROVIDER '{provider}' for CrewAI. "
-        "Choose one of: openai, anthropic, google."
+def get_crew_llm() -> OpenAICompletion:
+    return OpenAICompletion(
+        model=settings.LLM_MODEL,
+        api_key="ollama",
+        base_url=settings.ollama_chat_url,
+        temperature=settings.LLM_TEMPERATURE,
+        timeout=settings.LLM_TIMEOUT_SECONDS,
+        max_retries=settings.LLM_MAX_RETRIES,
     )
 
 
 class IncidentAnalysisCrew:
     def __init__(self) -> None:
         search_tool = WebSearchTool()
-        crewai_llm = _crewai_llm_string()
+        crewai_llm = get_crew_llm()
 
         self._intelligence_agent = Agent(
             role="DevOps Intelligence Gatherer",
@@ -134,6 +122,7 @@ class IncidentAnalysisCrew:
             agents=[self._intelligence_agent, self._synthesis_agent],
             tasks=[search_task, synthesis_task],
             process=Process.sequential,
+            memory=False,
             verbose=False,
         )
 

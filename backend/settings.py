@@ -4,25 +4,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    # LLM provider selection
-    LLM_PROVIDER: str = "openai"
-    LLM_MODEL: str = "gpt-4o"
+    # Self-hosted Ollama
+    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
+    LLM_MODEL: str = "qwen2.5:7b"
     LLM_TEMPERATURE: float = 0.0
     LLM_STREAMING: bool = True
     LLM_MAX_RETRIES: int = 3
-
-    # OpenAI / Azure-compatible
-    OPENAI_API_KEY: str = ""
-    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
-    OPENAI_MODEL: str = "gpt-4o"
-
-    # Anthropic
-    ANTHROPIC_API_KEY: str = ""
-    ANTHROPIC_MODEL: str = "claude-3-5-sonnet-20241022"
-
-    # Google Generative AI
-    GOOGLE_API_KEY: str = ""
-    GOOGLE_MODEL: str = "gemini-1.5-pro"
+    LLM_TIMEOUT_SECONDS: float = 600
 
     # OAuth clients
     GOOGLE_OAUTH_CLIENT_ID: str = ""
@@ -32,6 +20,7 @@ class Settings(BaseSettings):
 
     # Logging
     LOG_DIR: str = "logs"
+    LOG_TO_FILE: bool = True
 
     # Neo4j
     NEO4J_URI: str = "bolt://neo4j:7687"
@@ -58,6 +47,7 @@ class Settings(BaseSettings):
     # Security / Guardrails
     ENABLE_PII_SCRUBBING: bool = True
     ENABLE_PROMPT_INJECTION_PROTECTION: bool = True
+    ENABLE_RUNTIME_INTEGRATION_SETTINGS: bool = True
     MAX_QUERY_LENGTH: int = 4000
 
     # GitHub MCP
@@ -70,8 +60,12 @@ class Settings(BaseSettings):
     TERRAFORM_WORKSPACE: str = ""
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", case_sensitive=False
+        env_file=".env", env_file_encoding="utf-8", case_sensitive=False, extra="ignore"
     )
+
+    @property
+    def ollama_chat_url(self) -> str:
+        return f"{self.OLLAMA_BASE_URL.rstrip('/')}/v1"
 
     @property
     def allowed_origins_list(self) -> list[str]:

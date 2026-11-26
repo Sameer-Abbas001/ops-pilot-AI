@@ -4,22 +4,21 @@ import sys
 
 from settings import settings
 
-LOG_DIR = settings.LOG_DIR or "logs"
-os.makedirs(LOG_DIR, exist_ok=True)
-LOG_FILE = os.path.join(LOG_DIR, "app.log")
-
 stream_handler = logging.StreamHandler(sys.stdout)
 stream_handler.setFormatter(
     logging.Formatter("%(asctime)s [%(levelname)s]: %(message)s")
 )
 
+handlers: list[logging.Handler] = [stream_handler]
+if settings.LOG_TO_FILE:
+    log_dir = settings.LOG_DIR or "logs"
+    os.makedirs(log_dir, exist_ok=True)
+    handlers.append(logging.FileHandler(os.path.join(log_dir, "app.log"), encoding="utf-8"))
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s]: %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_FILE, encoding="utf-8"),
-        stream_handler,
-    ],
+    handlers=handlers,
 )
 
 logger = logging.getLogger(__name__)

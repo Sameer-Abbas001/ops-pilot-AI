@@ -29,13 +29,14 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 - [Architecture Overview](#architecture-overview)
 - [Tech Stack](#tech-stack)
 - [Agent Pipeline](#agent-pipeline)
+- [Manual AWS Deployment](#manual-aws-deployment)
 - [Quick Start](#quick-start)
 - [API Routes](#api-routes)
 - [Authentication](#authentication)
 - [Security Guardrails](#security-guardrails)
 - [Streaming (SSE)](#streaming-sse)
 - [Neo4j Knowledge Graph](#neo4j-knowledge-graph)
-- [LLM Provider Switching](#llm-provider-switching)
+- [Ollama Configuration](#ollama-configuration)
 - [Alembic Migrations](#alembic-migrations)
 - [Celery Periodic Tasks](#celery-periodic-tasks)
 - [MCP Integrations](#mcp-integrations)
@@ -175,7 +176,7 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 | ---------- | ----------------------------------------------------------------------- |
 | Frontend   | Next.js 15, TypeScript, Tailwind CSS, Framer Motion, anime.js, Jest     |
 | Backend    | Python 3.11, FastAPI, LangGraph, CrewAI, LangChain                      |
-| LLM        | OpenAI (default) · Anthropic · Google — runtime-switchable, no rebuild  |
+| LLM        | Self-hosted Ollama, shared by LangChain and CrewAI                      |
 | Graph DB   | Neo4j 5 — service dependency knowledge graph + blast-radius traversal   |
 | Relational | PostgreSQL 16 + SQLAlchemy 2 async + Alembic migrations                 |
 | Queue      | Redis 7 + Celery (periodic graph maintenance tasks)                     |
@@ -242,33 +243,37 @@ Synthesises all structured pipeline outputs into a human-readable Markdown narra
 
 ---
 
+## Manual AWS Deployment
+
+Follow the [EC2 deployment guide](deploy/aws/README.md) for a single-host Docker Compose setup with HTTPS and a private Ollama service. The guide covers CPU and NVIDIA GPU deployments, verification, and backups.
+
 ## Quick Start
 
 ### Prerequisites
 
 - Docker and Docker Compose
-- Node.js 20+
+- Node.js 24.11+
 - Python 3.11+ with `uv` (install: `pip install uv`)
 
 ### 1. Clone and configure
 
 ```
-git clone https://github.com/your-org/ops-pilot.git
-cd ops-pilot
+git clone https://github.com/Sameer-Abbas001/ops-pilot-AI.git
+cd ops-pilot-AI
 cp backend/.env.example backend/.env
 ```
 
 Edit `backend/.env` and set at minimum:
 
-- `OPENAI_API_KEY` — your OpenAI key
-- `SECRET_KEY` — generate with: `openssl rand -hex 32`
+- Set `SECRET_KEY` to the output of `openssl rand -hex 32`.
+- For the host-run API below, set `OLLAMA_BASE_URL=http://127.0.0.1:11434`, use `localhost` as the host in `NEO4J_URI` and `POSTGRES_URL`, and use `localhost` for the Redis and Celery URLs.
 
 ### 2. Start infrastructure
 
 ```
 cd backend
-docker compose up -d postgres neo4j redis
-# Allow ~20 s for Neo4j to fully initialise before running migrations
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis ollama
+docker compose exec ollama ollama pull qwen2.5:7b
 ```
 
 ### 3. Run migrations and seed the knowledge graph
@@ -276,7 +281,7 @@ docker compose up -d postgres neo4j redis
 ```
 uv sync
 uv run alembic upgrade head
-uv run python -m app.db.neo4j_seed
+uv run python -m app.db.neo4j_seed  # Demo only, replaces all graph data
 ```
 
 ### 4. Start the API server
@@ -297,9 +302,8 @@ uv run celery -A app.tasks.celery_app beat   --loglevel=info
 
 ```
 cd ../frontend
-npm install
-cp .env.example .env.local
-# Set: NEXT_PUBLIC_API_URL=http://localhost:8000
+npm ci
+# The API URL defaults to http://localhost:8000
 npm run dev
 # Open http://localhost:3000
 ```
@@ -417,28 +421,16 @@ The `sync_web_intelligence_to_graph` Celery task (runs hourly) writes `WebKnowle
 
 ---
 
-## LLM Provider Switching
+## Ollama Configuration
 
-Edit `backend/.env` — no rebuild required:
+The server sets the Ollama endpoint and model. The main agents and the CrewAI incident analysis use the same values. Pull the model into Ollama before starting the API. The AWS deployment installs the model automatically.
 
-```
-# OpenAI (default)
-LLM_PROVIDER=openai
-LLM_MODEL=gpt-4o
-OPENAI_API_KEY=sk-...
-
-# Anthropic Claude
-LLM_PROVIDER=anthropic
-LLM_MODEL=claude-3-5-sonnet-20241022
-ANTHROPIC_API_KEY=sk-ant-...
-
-# Google Gemini
-LLM_PROVIDER=google
-LLM_MODEL=gemini-1.5-pro
-GOOGLE_API_KEY=AIza...
+```env
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+LLM_MODEL=qwen2.5:7b
 ```
 
-The LLM provider is resolved at startup in `app/core/llm.py`. All agents use `llm.with_structured_output(PydanticModel)` for type-safe structured outputs.
+Use `http://ollama:11434` when both services run inside Compose. Select a local model with JSON schema and tool-calling support. Restart the API after changing these values.
 
 ---
 
@@ -495,12 +487,11 @@ GITHUB_TOKEN=ghp_...        enables Repo Scanner
 
 ## Docker Targets
 
+The [EC2 guide](deploy/aws/README.md) covers production. The following targets are for local development.
+
 ```
 Development (hot reload):
   cd backend && make dev
-
-Production:
-  cd backend && make prod
 
 Run migrations via Docker:
   cd backend && make migrate
@@ -524,18 +515,15 @@ Clean up Docker:
 | Variable                      | Required | Description                                          |
 | ----------------------------- | -------- | ---------------------------------------------------- |
 | `SECRET_KEY`                  | Yes      | JWT signing secret — `openssl rand -hex 32`          |
-| `OPENAI_API_KEY`              | Yes\*    | Required when `LLM_PROVIDER=openai`                  |
-| `ANTHROPIC_API_KEY`           | Yes\*    | Required when `LLM_PROVIDER=anthropic`               |
-| `GOOGLE_API_KEY`              | Yes\*    | Required when `LLM_PROVIDER=google`                  |
-| `LLM_PROVIDER`                | No       | `openai` (default) / `anthropic` / `google`          |
-| `LLM_MODEL`                   | No       | Model name for the selected provider                 |
-| `DATABASE_URL`                | No       | PostgreSQL async DSN (defaults to Docker service)    |
-| `NEO4J_URI`                   | No       | Neo4j bolt URI (defaults to `bolt://localhost:7687`) |
+| `OLLAMA_BASE_URL`             | No       | Ollama server URL, defaults to `http://127.0.0.1:11434` |
+| `LLM_MODEL`                   | No       | Installed Ollama model, defaults to `qwen2.5:7b`       |
+| `POSTGRES_URL`                | No       | PostgreSQL async DSN                                |
+| `NEO4J_URI`                   | No       | Neo4j bolt URI (defaults to `bolt://neo4j:7687`) |
 | `NEO4J_USERNAME`              | No       | Neo4j username (default: `neo4j`)                    |
 | `NEO4J_PASSWORD`              | No       | Neo4j password (default: `password`)                 |
-| `REDIS_URL`                   | No       | Redis DSN (defaults to `redis://localhost:6379/0`)   |
+| `REDIS_URL`                   | No       | Redis DSN (defaults to `redis://redis:6379/0`)   |
 | `GITHUB_TOKEN`                | No       | GitHub PAT — enables Repo Scanner agent              |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | No       | JWT access token lifetime (default: 30)              |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | No       | JWT access token lifetime (default: 60)              |
 | `REFRESH_TOKEN_EXPIRE_DAYS`   | No       | JWT refresh token lifetime (default: 7)              |
 
 ---

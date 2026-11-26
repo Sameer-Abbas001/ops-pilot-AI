@@ -49,10 +49,10 @@ class UserSettings(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
     )
 
-    llm_provider: Mapped[str] = mapped_column(String(50), default="openai", nullable=False)
+    llm_provider: Mapped[str] = mapped_column(String(50), default="ollama", nullable=False)
     llm_api_key_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
     llm_base_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    llm_model_name: Mapped[str] = mapped_column(String(255), default="gpt-4o", nullable=False)
+    llm_model_name: Mapped[str] = mapped_column(String(255), default="qwen2.5:7b", nullable=False)
     llm_temperature: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     llm_max_retries: Mapped[int] = mapped_column(default=3, nullable=False)
 
