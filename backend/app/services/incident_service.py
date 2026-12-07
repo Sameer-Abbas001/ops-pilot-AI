@@ -10,6 +10,7 @@ from app.core.guardrails import GuardrailViolation, apply_all as apply_guardrail
 from app.schemas.chat import ChatCreate, MessageCreate
 from app.schemas.incident import IncidentRequest, IncidentResponse
 from app.services.chat_service import ChatService
+from settings import settings
 
 __all__ = ["IncidentService"]
 
@@ -23,7 +24,7 @@ class IncidentService:
     async def analyze(
         self,
         request: IncidentRequest,
-        user_id: str | None = None,
+        user_id: str,
     ) -> IncidentResponse:
         # Guardrails
         try:
@@ -31,16 +32,20 @@ class IncidentService:
         except GuardrailViolation as e:
             raise e
 
-        uid = _uuid.UUID(user_id) if user_id else None
+        uid = _uuid.UUID(user_id)
         session_id = request.session_id
-        if not session_id:
+        if session_id:
+            await self._chat.get_chat(session_id, user_id=uid)
+        else:
             chat = await self._chat.create_chat(ChatCreate(title=safe_query[:80]), user_id=uid)
             session_id = str(chat.id)
 
         await self._chat.add_message(session_id, MessageCreate(role="user", content=safe_query))
 
         final_data: dict = {}
-        async for event in self._orchestrator.run_with_stream(safe_query, session_id):
+        async for event in self._orchestrator.run_with_stream(
+            safe_query, session_id, allow_live_evidence=settings.can_use_live_evidence(str(uid))
+        ):
             await self._chat.record_execution(
                 session_id,
                 event.step or "unknown",
@@ -59,8 +64,13 @@ class IncidentService:
             session_id=session_id,
             classification=final_data.get("classification", {}),
             graph_context=final_data.get("graph_context", {}),
-            root_cause=final_data.get("root_cause", ""),
+            root_cause=final_data.get("root_cause") or "",
             blast_radius=final_data.get("blast_radius", {}),
             remediation_steps=final_data.get("remediation_steps", []),
             timeline=final_data.get("timeline", []),
+            mitigation_steps=final_data.get("mitigation_steps", []),
+            rollback_steps=final_data.get("rollback_steps", []),
+            rollback_condition=final_data.get("rollback_condition"),
+            natural_response=final_data.get("natural_response", ""),
+            analysis_timed_out=final_data.get("analysis_timed_out", False),
         )

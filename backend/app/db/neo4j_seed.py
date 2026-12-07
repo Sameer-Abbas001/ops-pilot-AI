@@ -7,10 +7,11 @@ import asyncio
 
 from app.db.neo4j import neo4j_driver
 from logger import logger
+from settings import settings
 
 
 SEED_STATEMENTS = [
-    "MATCH (n) DETACH DELETE n",
+    "CREATE (:OpsPilotDemoData)",
     "CREATE (:Service {name:'api-gateway',type:'Service',status:'healthy',region:'us-east-1'})",
     "CREATE (:Service {name:'checkout-service',type:'Service',status:'degraded',region:'us-east-1'})",
     "CREATE (:Service {name:'payment-service',type:'Service',status:'healthy',region:'us-east-1'})",
@@ -65,10 +66,18 @@ SEED_STATEMENTS = [
 
 
 async def seed() -> None:
+    if settings.NEO4J_LIVE_EVIDENCE or neo4j_driver is None:
+        raise RuntimeError("Demo seeding requires a separate Neo4j instance with live evidence disabled.")
     logger.info("Seeding Neo4j...")
-    async with neo4j_driver.session() as session:
+    async def populate(transaction):
+        result = await transaction.run("MATCH (n) RETURN n LIMIT 1")
+        if await result.single():
+            raise RuntimeError("Demo seeding requires an empty Neo4j database.")
         for stmt in SEED_STATEMENTS:
-            await session.run(stmt.strip())
+            await (await transaction.run(stmt.strip())).consume()
+
+    async with neo4j_driver.session() as session:
+        await session.execute_write(populate)
     logger.info("Neo4j seed complete.")
 
 

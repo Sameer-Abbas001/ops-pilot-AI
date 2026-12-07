@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
 
+from app.core.incident_advice import (
+    is_read_only_request,
+    qualify_mitigations,
+    review_read_only_checks,
+    wants_mitigation,
+)
 from app.schemas.stream import StreamEvent
 from logger import logger
+from settings import settings
 
 from ..classifier import ClassificationInput, ClassifierAgent
 from ..conversationalist import ConversationalistAgent, ConversationalistInput
@@ -11,6 +20,7 @@ from ..crew.incident_crew import IncidentAnalysisCrew
 from ..document_processor import DocumentProcessorAgent, DocumentProcessorInput
 from ..entity_extractor import EntityExtractorAgent, EntityExtractorInput
 from ..graph_analyzer import GraphAnalyzerAgent, GraphAnalyzerQueryInput
+from ..graph_analyzer.models import GraphAnalyzerQueryOutput
 from ..ops_analyst import AnalysisTask, OpsAnalystAgent, OpsAnalystInput
 from ..remediator import RemediatorAgent, RemediatorInput
 from ..repo_scouter import RepoScoutAgent, RepoScoutInput
@@ -18,7 +28,7 @@ from ..root_cause_finder import RootCauseFinderAgent, RootCauseFinderInput
 from ..terraform_scouter import TerraformScoutAgent, TerraformScoutInput
 from ..web_searcher import WebSearcherAgent, WebSearchInput
 from .models import IncidentState
-from .utils import build_analysis_context, compact_history, form_orchestrator_output
+from .utils import build_analysis_context, compact_history, form_orchestrator_output, render_incident_findings
 
 DEFAULT_ENABLED_AGENTS = {
     "orchestrator",
@@ -69,15 +79,78 @@ class IncidentOrchestrator:
         document_filenames: list[str] | None = None,
         enabled_agents: set[str] | None = None,
         chat_history: list[dict] | None = None,
+        allow_live_evidence: bool = True,
     ) -> AsyncGenerator[StreamEvent, None]:
-        enabled_agents = (enabled_agents or DEFAULT_ENABLED_AGENTS) | REQUIRED_AGENTS
-
         state = IncidentState(query=query, session_id=session_id)
         state.document_context = document_context or ""
         state.document_context_chars = len(state.document_context)
         state.document_filenames = document_filenames or []
+        enabled = (DEFAULT_ENABLED_AGENTS if enabled_agents is None else enabled_agents) | REQUIRED_AGENTS
+        if not allow_live_evidence:
+            enabled -= {"repo_scout", "terraform_scout", "web_searcher"}
+        if state.document_context and enabled_agents is None:
+            enabled.add("document_processor")
+        deadline = asyncio.get_running_loop().time() + settings.LLM_ANALYSIS_TIMEOUT_SECONDS
+        last_step = None
 
-        compacted_history = compact_history(chat_history or [])
+        async with aclosing(self._run_steps(state, enabled, chat_history or [], allow_live_evidence)) as steps:
+            while True:
+                try:
+                    async with asyncio.timeout_at(deadline) as budget:
+                        event = await anext(steps)
+                except StopAsyncIteration:
+                    return
+                except TimeoutError:
+                    if not budget.expired():
+                        raise
+                    break
+                if event.event == "step":
+                    last_step = event
+                yield event
+                if event.event == "result":
+                    return
+
+        detail = "Full analysis reached its time limit. Showing the findings available so far."
+        state.errors.append(detail)
+        # Import after the agent and service packages have finished initializing.
+        from app.services.quick_reply import get_grounded_quick_reply
+
+        fallback = get_grounded_quick_reply(query) if not state.root_cause else None
+        findings = fallback or render_incident_findings(state, read_only=is_read_only_request(query))
+        state.natural_response = f"{detail}\n\n{findings}"
+        state.is_incident_relevant = bool(state.classification or state.root_cause)
+        yield StreamEvent(
+            event="step",
+            agent=last_step.agent if last_step else "orchestrator",
+            step=last_step.step if last_step else "analysis_timeout",
+            status="error",
+            data={"error": detail},
+        )
+        yield self._result_event(state, timed_out=True)
+
+    async def _run_steps(
+        self, state: IncidentState, enabled_agents: set[str], chat_history: list[dict], allow_live_evidence: bool = True
+    ) -> AsyncGenerator[StreamEvent, None]:
+        from app.services.quick_reply import get_grounded_quick_reply
+        from app.services.quick_triage import (
+            get_gateway_plan,
+            get_rollout_plan,
+            get_storage_plan,
+            requested_rollback_condition,
+        )
+
+        query = state.query
+        compacted_history = compact_history(chat_history)
+        grounded = get_grounded_quick_reply(query) if not state.document_context else None
+        rollout = get_rollout_plan(query) if grounded else None
+        storage = get_storage_plan(query) if grounded else None
+        gateway = get_gateway_plan(query) if grounded else None
+        plan = next(
+            (candidate for candidate in (rollout, storage, gateway) if candidate and candidate.reply() == grounded),
+            None,
+        )
+        read_only = is_read_only_request(query)
+        state.rollback_condition = requested_rollback_condition(query)
 
         yield StreamEvent(
             event="step",
@@ -219,7 +292,7 @@ class IncidentOrchestrator:
                 },
             )
 
-        is_incident_query = bool(
+        is_incident_query = bool(grounded) or bool(
             state.service
             and state.service.lower() not in {"none", "unknown", "n/a", ""}
             and state.classification.get("confidence", 1.0) > 0.25
@@ -545,28 +618,42 @@ class IncidentOrchestrator:
             },
         )
         try:
-            out = await self._graph.run(
-                GraphAnalyzerQueryInput(
-                    service=state.service or "unknown",
-                    entities=state.entities.get("services", []),
-                    incident_type=state.incident_type or "unknown",
+            if allow_live_evidence:
+                out = await self._graph.run(
+                    GraphAnalyzerQueryInput(
+                        service=state.service or "unknown",
+                        entities=state.entities.get("services", []),
+                        incident_type=state.incident_type or "unknown",
+                    )
                 )
-            )
+            else:
+                out = GraphAnalyzerQueryOutput(
+                    graph_summary="Live topology is restricted to authorized operators."
+                )
             state.graph_context = out.model_dump()
-            state.completed_steps.append("graph_traversal")
-            yield StreamEvent(
-                event="graph",
-                agent="graph_analyzer",
-                step="graph_traversal",
-                status="complete",
-                data={
-                    **state.graph_context,
-                    "description": "Graph traversal complete — service topology, blast radius, and ownership mapped.",
-                    "input": f"Service: {state.service} | Entities: {state.entities.get('services', [])}",
-                    "output": f"Blast radius: {state.graph_context.get('blast_radius_count', 0)} nodes | Upstream: {len(state.graph_context.get('upstream_services', []))} | Downstream: {len(state.graph_context.get('downstream_services', []))}",
-                    "completed_steps": list(state.completed_steps),
-                },
-            )
+            if out.evidence_source != "neo4j":
+                yield StreamEvent(
+                    event="step",
+                    agent="graph_analyzer",
+                    step="graph_traversal",
+                    status="skipped",
+                    data={"message": out.graph_summary},
+                )
+            else:
+                state.completed_steps.append("graph_traversal")
+                yield StreamEvent(
+                    event="graph",
+                    agent="graph_analyzer",
+                    step="graph_traversal",
+                    status="complete",
+                    data={
+                        **state.graph_context,
+                        "description": "Neo4j topology snapshot — connected services indicate potential impact.",
+                        "input": f"Service: {state.service} | Entities: {state.entities.get('services', [])}",
+                        "output": f"Blast radius: {state.graph_context.get('blast_radius_count', 0)} nodes | Upstream: {len(state.graph_context.get('upstream_services', []))} | Downstream: {len(state.graph_context.get('downstream_services', []))}",
+                        "completed_steps": list(state.completed_steps),
+                    },
+                )
         except Exception as exc:
             logger.error(f"[Orchestrator] GraphAnalyzer: {exc}")
             state.errors.append(str(exc))
@@ -798,6 +885,32 @@ class IncidentOrchestrator:
                 data={"message": "Crew Intelligence disabled by user"},
             )
 
+        if plan:
+            state.root_cause = plan.hypothesis
+            state.deployment_correlation = plan is rollout
+            state.remediation_steps = list(plan.checks)
+            state.mitigation_steps = [plan.mitigation] if plan.mitigation else []
+            state.rollback_condition = plan.rollback_condition
+            state.natural_response = plan.reply()
+            state.conversation_summary = plan.hypothesis
+            state.completed_steps.extend(("root_cause_analysis", "remediation", "natural_response"))
+            yield StreamEvent(
+                event="reasoning",
+                agent="orchestrator",
+                step="root_cause_analysis",
+                status="complete",
+                data={"output": plan.hypothesis, "description": "Hypothesis based on the reported incident evidence."},
+            )
+            yield StreamEvent(
+                event="step",
+                agent="orchestrator",
+                step="remediation",
+                status="complete",
+                data={"output": state.natural_response, "description": "Read-only checks and conditional next steps."},
+            )
+            yield self._result_event(state)
+            return
+
         yield StreamEvent(
             event="step",
             agent="root_cause_finder",
@@ -872,6 +985,7 @@ class IncidentOrchestrator:
             out = await self._remediator.run(
                 RemediatorInput(
                     service=state.service or "unknown",
+                    request=query,
                     severity=state.severity or "P2",
                     primary_cause=state.root_cause or "Unknown",
                     causal_chain=state.causal_chain,
@@ -881,7 +995,16 @@ class IncidentOrchestrator:
                 )
             )
             state.remediation_steps = [s.action for s in out.immediate_actions]
+            state.mitigation_steps = [s.action for s in out.mitigation_steps]
             state.rollback_steps = [s.action for s in out.rollback_steps]
+            if read_only:
+                state.remediation_steps = review_read_only_checks(query, state.remediation_steps)
+                state.mitigation_steps = (
+                    qualify_mitigations(state.mitigation_steps)[:1] if wants_mitigation(query) else []
+                )
+                state.rollback_steps = (
+                    qualify_mitigations(state.rollback_steps) if state.rollback_condition else []
+                )
             state.escalation_paths = [ep.model_dump() for ep in out.escalation_paths]
             state.runbook_references = out.runbook_references
             state.completed_steps.append("remediation")
@@ -891,7 +1014,7 @@ class IncidentOrchestrator:
                 step="remediation",
                 status="complete",
                 data={
-                    **out.model_dump(),
+                    **(out.model_dump() if not read_only else {}),
                     "description": "Remediation plan complete — immediate actions, rollback steps, and escalation paths generated.",
                     "input": f"Root cause: {state.root_cause or 'Unknown'} | Service: {state.service} | Severity: {state.severity}",
                     "output": f"{len(state.remediation_steps)} immediate actions | {len(state.rollback_steps)} rollback steps",
@@ -913,6 +1036,13 @@ class IncidentOrchestrator:
                     "description": "Remediation planning failed — no action plan generated.",
                 },
             )
+
+        if read_only:
+            state.natural_response = render_incident_findings(state, read_only=True)
+            state.conversation_summary = state.root_cause or "Cause unconfirmed."
+            state.completed_steps.append("natural_response")
+            yield self._result_event(state)
+            return
 
         yield StreamEvent(
             event="step",
@@ -945,7 +1075,9 @@ class IncidentOrchestrator:
                 "downstream": state.graph_context.get("downstream_services", []),
             },
             "remediation_steps": state.remediation_steps,
+            "mitigation_steps": state.mitigation_steps,
             "rollback_steps": state.rollback_steps,
+            "rollback_condition": state.rollback_condition,
             "escalation_paths": state.escalation_paths,
             "runbook_references": state.runbook_references,
             "deployment_correlation": state.deployment_correlation,
@@ -963,7 +1095,9 @@ class IncidentOrchestrator:
                     analysis_context=build_analysis_context(state),
                 )
             )
-            state.natural_response = conv_out.natural_response
+            state.natural_response = conv_out.natural_response.strip()
+            if not state.natural_response:
+                raise ValueError("Conversationalist returned an empty response.")
             state.is_incident_relevant = conv_out.is_incident_relevant
             state.conversation_summary = conv_out.summary_for_history
             state.completed_steps.append("natural_response")
@@ -985,7 +1119,7 @@ class IncidentOrchestrator:
         except Exception as exc:
             logger.error(f"[Orchestrator] Conversationalist: {exc}")
             state.errors.append(str(exc))
-            state.natural_response = "Analysis complete. Please review the structured output above."
+            state.natural_response = grounded or render_incident_findings(state)
             yield StreamEvent(
                 event="step",
                 agent="conversationalist",
@@ -997,8 +1131,13 @@ class IncidentOrchestrator:
                     "description": "Conversationalist failed to synthesize the incident narrative.",
                 },
             )
-        output = form_orchestrator_output(state)
-        yield StreamEvent(
+        if state.rollback_condition and state.rollback_condition not in state.natural_response:
+            state.natural_response += f"\n\n**Rollback condition** {state.rollback_condition}"
+        yield self._result_event(state)
+
+    @staticmethod
+    def _result_event(state: IncidentState, *, timed_out: bool = False) -> StreamEvent:
+        return StreamEvent(
             event="result",
             agent="orchestrator",
             step="complete",
@@ -1033,15 +1172,18 @@ class IncidentOrchestrator:
                     "downstream": state.graph_context.get("downstream_services", []),
                 },
                 "remediation_steps": state.remediation_steps,
+                "mitigation_steps": state.mitigation_steps,
                 "rollback_steps": state.rollback_steps,
+                "rollback_condition": state.rollback_condition,
                 "escalation_paths": state.escalation_paths,
                 "runbook_references": state.runbook_references,
                 "timeline": state.timeline,
                 "web_citations": state.web_citations,
                 "completed_steps": state.completed_steps,
                 "errors": state.errors,
-                "input": query[:300],
-                "output": output,
-                "description": "Ochestration finished the flow successfully.",
+                "analysis_timed_out": timed_out,
+                "input": state.query[:300],
+                "output": form_orchestrator_output(state),
+                "description": "Full analysis returned partial findings." if timed_out else "Orchestration completed.",
             },
         )

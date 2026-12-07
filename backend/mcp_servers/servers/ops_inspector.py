@@ -5,7 +5,7 @@ Custom tools for incident diagnostics:
   - parse_stack_trace      : extract key frames from raw exception text
   - calculate_error_rate   : compute error rate % and severity label
   - format_incident_brief  : produce a structured on-call brief
-  - check_service_health   : return mock health status for a service
+  - check_service_health   : report whether verified health data is available
 """
 
 from __future__ import annotations
@@ -150,34 +150,14 @@ Next steps:
 
 @mcp.tool()
 async def check_service_health(service_name: str, environment: str = "production") -> str:
-    """Return health status for a named service (mock — replace with real HTTP calls).
-
-    Args:
-        service_name: Service to inspect.
-        environment: Target environment (production / staging / dev).
-
-    Returns:
-        JSON health record.
-    """
-    registry: dict[str, dict] = {
-        "api-gateway": {"status": "healthy", "latency_ms": 42, "uptime_pct": 99.98},
-        "auth-service": {"status": "healthy", "latency_ms": 18, "uptime_pct": 99.99},
-        "payment-service": {"status": "degraded", "latency_ms": 850, "uptime_pct": 97.20},
-        "notification-service": {"status": "healthy", "latency_ms": 30, "uptime_pct": 99.95},
-        "database": {"status": "healthy", "latency_ms": 5, "uptime_pct": 100.0},
-    }
-    key = service_name.lower().replace(" ", "-")
-    record = registry.get(key, {"status": "unknown", "latency_ms": None, "uptime_pct": None})
-
-    return json.dumps(
-        {
-            "service": service_name,
-            "environment": environment,
-            "checked_at": datetime.now(timezone.utc).isoformat(),
-            **record,
-        },
-        indent=2,
-    )
+    """Report telemetry availability for a named service."""
+    return json.dumps({
+        "service": service_name,
+        "environment": environment,
+        "status": "unavailable",
+        "evidence_source": "unavailable",
+        "detail": "No live health provider is configured. Check the service's monitoring system.",
+    })
 
 
 if __name__ == "__main__":

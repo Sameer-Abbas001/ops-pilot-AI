@@ -1,11 +1,12 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Github, Loader2, Lock, Mail } from "lucide-react";
 import { ApiException, login, startOAuth } from "../../lib/apis";
+import { exampleHref, readExample, type IncidentExampleId } from "../../lib/examples";
 import NavBar from "../../components/NavBar";
 import PageFooter from "../../components/PageFooter";
 
@@ -15,6 +16,11 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [exampleId, setExampleId] = useState<IncidentExampleId | null>(null);
+
+  useEffect(() => {
+    setExampleId(readExample(window.location.search));
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,7 +29,7 @@ export default function LoginPage() {
 
     try {
       await login(email, password);
-      router.push("/chat");
+      router.push(exampleHref("/chat", readExample(window.location.search)));
     } catch (err) {
       if (err instanceof ApiException)
         setError(err.body.detail ?? "Login failed");
@@ -63,7 +69,7 @@ export default function LoginPage() {
               Sign in
             </h1>
             <p className="text-chrome-dim text-sm font-mono mb-8">
-              Access the AI SRE control plane
+              {exampleId ? "Sign in to open the sample incident." : "Access the AI SRE control plane"}
             </p>
 
             {error && (
@@ -152,7 +158,7 @@ export default function LoginPage() {
 
             <p className="text-center text-xs font-mono text-chrome-dim mt-6">
               Do not have an account?{" "}
-              <Link href="/register" className="text-plasma hover:underline">
+              <Link href={exampleHref("/register", exampleId)} className="text-plasma hover:underline">
                 Register
               </Link>
             </p>

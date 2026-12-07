@@ -1,82 +1,77 @@
-from unittest.mock import AsyncMock, patch
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.agents.graph_analyzer.agent import (
-    GraphAnalyzerAgent,
-    GraphAnalyzerQueryInput,
-    GraphAnalyzerQueryOutput,
-)
+from app.agents.graph_analyzer.agent import GraphAnalyzerAgent, GraphAnalyzerQueryInput
+from mcp_servers.servers.ops_inspector import check_service_health
+from settings import settings
+
+
+_QUERY = GraphAnalyzerQueryInput(service="checkout-service", incident_type="latency")
 
 
 @pytest.mark.asyncio
-async def test_graph_agent_returns_output(mock_graph_output):
+async def test_graph_disabled_does_not_query_data(monkeypatch):
+    monkeypatch.setattr(settings, "NEO4J_LIVE_EVIDENCE", False)
     agent = GraphAnalyzerAgent()
-    with patch.object(agent, "_chain") as mock_chain:
-        mock_chain.ainvoke = AsyncMock(return_value=mock_graph_output)
-        with patch.object(agent, "_query_neo4j", new_callable=AsyncMock) as mock_neo4j:
-            mock_neo4j.return_value = {
-                "dependencies": [],
-                "upstream": [],
-                "blast_radius": [],
-                "deployments": [],
-                "incidents": [],
-                "runbooks": [],
-                "ownership": [],
-                "config_changes": [],
-                "entity_incidents": [],
-            }
-            result = await agent.run(
-                GraphAnalyzerQueryInput(
-                    service="checkout-service", entities=[], incident_type="latency"
-                )
-            )
-    assert isinstance(result, GraphAnalyzerQueryOutput)
-    assert result.blast_radius_count >= 0
+    query = AsyncMock()
+    monkeypatch.setattr(agent, "_query_neo4j", query)
+    result = await agent.run(_QUERY)
+    query.assert_not_called()
+    assert result.evidence_source == "unavailable"
 
 
 @pytest.mark.asyncio
-async def test_graph_agent_uses_mock_on_neo4j_failure(mock_graph_output):
-    agent = GraphAnalyzerAgent()
-    with patch.object(agent, "_chain") as mock_chain:
-        mock_chain.ainvoke = AsyncMock(return_value=mock_graph_output)
-        with patch("app.agents.graph_analyzer.agent.neo4j_driver") as mock_driver:
-            mock_driver.session.side_effect = Exception("Connection refused")
-            result = await agent.run(
-                GraphAnalyzerQueryInput(
-                    service="checkout-service", entities=[], incident_type="latency"
-                )
-            )
-    assert isinstance(result, GraphAnalyzerQueryOutput)
+async def test_graph_outage_returns_no_substitute_evidence(monkeypatch):
+    monkeypatch.setattr(settings, "NEO4J_LIVE_EVIDENCE", True)
+    with patch("app.agents.graph_analyzer.agent.neo4j_driver") as driver:
+        driver.session.side_effect = ConnectionError
+        result = await GraphAnalyzerAgent().run(_QUERY)
+    assert result.evidence_source == "unavailable"
+    assert not result.affected_services
+    assert not result.recent_deployments
 
 
 @pytest.mark.asyncio
-async def test_graph_agent_queries_runbooks_and_ownership(mock_graph_output):
-    """Verify that the agent queries runbooks and ownership from the graph."""
+async def test_graph_returns_only_records_from_neo4j(monkeypatch):
+    monkeypatch.setattr(settings, "NEO4J_LIVE_EVIDENCE", True)
     agent = GraphAnalyzerAgent()
-    with patch.object(agent, "_chain") as mock_chain:
-        mock_chain.ainvoke = AsyncMock(return_value=mock_graph_output)
-        with patch.object(agent, "_query_neo4j", new_callable=AsyncMock) as mock_neo4j:
-            mock_neo4j.return_value = {
-                "dependencies": [],
-                "upstream": [],
-                "blast_radius": [{"name": "postgres-primary", "type": "Database", "hops": 1}],
-                "deployments": [{"version": "v2.3.1", "status": "completed"}],
-                "incidents": [],
-                "runbooks": [
-                    {"id": "RB-001", "title": "Rollback guide", "url": "http://wiki/rb-001"}
-                ],
-                "ownership": [
-                    {"service": "checkout-service", "team": "checkout-team", "slack": "#checkout"}
-                ],
-                "config_changes": [],
-                "entity_incidents": [],
-            }
-            result = await agent.run(
-                GraphAnalyzerQueryInput(
-                    service="checkout-service",
-                    entities=["payment-service"],
-                    incident_type="latency",
-                )
-            )
-    assert isinstance(result, GraphAnalyzerQueryOutput)
+    monkeypatch.setattr(agent, "_query_neo4j", AsyncMock(return_value={
+        "dependencies": [{"name": "postgres", "relation": "DEPENDS_ON"}],
+        "upstream": [],
+        "blast_radius": [],
+        "deployments": [],
+        "incidents": [],
+        "entity_incidents": [],
+        "config_changes": [],
+        "runbooks": [{"id": "runbook-1"}],
+        "ownership": [{"team": "checkout-team"}],
+    }))
+    result = await agent.run(_QUERY)
+    assert result.evidence_source == "neo4j"
+    assert [service.name for service in result.affected_services] == ["postgres"]
+    assert result.affected_services[0].status == "unknown"
+    assert result.runbooks == [{"id": "runbook-1"}]
+    assert result.ownership == [{"team": "checkout-team"}]
+
+
+@pytest.mark.asyncio
+async def test_health_without_live_provider_reports_unavailable():
+    result = json.loads(await check_service_health("payment-service"))
+    assert result["status"] == "unavailable"
+    assert result["evidence_source"] == "unavailable"
+    assert "latency_ms" not in result
+
+
+@pytest.mark.asyncio
+async def test_demo_graph_is_rejected_before_fetching_topology(monkeypatch):
+    monkeypatch.setattr(settings, "NEO4J_LIVE_EVIDENCE", True)
+    with patch("app.agents.graph_analyzer.agent.neo4j_driver") as driver:
+        session = driver.session.return_value.__aenter__.return_value
+        marker = MagicMock(single=AsyncMock(return_value={"demo": True}))
+        session.run = AsyncMock(return_value=marker)
+        result = await GraphAnalyzerAgent().run(_QUERY)
+    assert result.evidence_source == "unavailable"
+    assert not result.affected_services
+    session.run.assert_awaited_once()

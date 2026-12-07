@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 from app.core import BaseAgent, format_prompt
@@ -59,11 +60,13 @@ class OpsAnalystAgent(BaseAgent):
         with open(_MCP_CONFIG_PATH) as f:
             config: dict = json.load(f)
 
-        ops_conf = {"ops-inspector": config.get("ops-inspector", {})}
-        if not ops_conf["ops-inspector"]:
+        ops_server = config.get("ops-inspector", {})
+        if not ops_server:
             raise ValueError("'ops-inspector' not configured in servers.json")
+        if ops_server.get("command") == "python":
+            ops_server = {**ops_server, "command": sys.executable}
 
-        tools = await self._mcp_manager.get_tools(ops_conf)
+        tools = await self._mcp_manager.get_tools({"ops-inspector": ops_server})
         if not tools:
             raise RuntimeError("Ops Inspector MCP returned no tools — check server path.")
         return tools

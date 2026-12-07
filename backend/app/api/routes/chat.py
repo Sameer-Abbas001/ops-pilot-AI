@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -51,10 +51,7 @@ async def get_chat(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ChatResponse:
-    chat = await ChatService(db).get_chat(str(session_id), user_id=current_user.id)
-    if not chat:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
-    return chat
+    return await ChatService(db).get_chat(str(session_id), user_id=current_user.id)
 
 
 @router.get(
@@ -67,7 +64,9 @@ async def get_messages(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[MessageResponse]:
-    return await ChatService(db).get_messages(str(session_id))
+    service = ChatService(db)
+    await service.get_chat(str(session_id), user_id=current_user.id)
+    return await service.get_messages(str(session_id))
 
 
 @router.get(
@@ -80,7 +79,9 @@ async def get_executions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[dict]:
-    return await ChatService(db).get_executions(str(session_id))
+    service = ChatService(db)
+    await service.get_chat(str(session_id), user_id=current_user.id)
+    return await service.get_executions(str(session_id))
 
 
 @router.delete(

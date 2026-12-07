@@ -45,3 +45,6 @@ yarn-error.log*
 *.swo
 .DS_Store
 Thumbs.db
+# Local Oracle demo account data and model weights
+.ops-pilot/
+*.gguf

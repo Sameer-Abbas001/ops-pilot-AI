@@ -1,94 +1,81 @@
 "use client";
 
 import Link from "next/link";
-import { Zap } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { ArrowUpRight, AudioWaveform, Menu, X } from "lucide-react";
+import { useState } from "react";
+import ProfileMenu from "./ProfileMenu";
+import { isChatOnlyEnabled } from "../lib/chat-only";
+import { useRuntimeSettings } from "./RuntimeSettingsProvider";
 
-type NavVariant = "home" | "inner" | "auth";
+type NavVariant = "home" | "inner" | "auth" | "workspace";
 
-export default function NavBar({
-  variant = "inner",
-}: {
-  variant?: NavVariant;
-}) {
+const homeLinks = [
+  { label: "How to use", href: "#how-to-use" },
+  { label: "Orchestration", href: "#orchestration" },
+  { label: "Settings", href: "/settings" },
+  { label: "Help", href: "/help" },
+  { label: "Contact", href: "/contact" },
+];
+
+const appLinks = [
+  { label: "Home", href: "/" },
+  { label: "Chat", href: "/chat" },
+  { label: "Settings", href: "/settings" },
+  { label: "Help", href: "/help" },
+  { label: "Contact", href: "/contact" },
+];
+
+export default function NavBar({ variant = "inner" }: { variant?: NavVariant }) {
+  const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  const home = variant === "home";
+  const runtime = useRuntimeSettings();
+  const links = home ? homeLinks : appLinks;
+  const standalone = isChatOnlyEnabled() || runtime?.stateless_chat;
+  const compact = standalone && process.env.NEXT_PUBLIC_SHOW_FULL_SITE !== "true";
+  const visibleLinks = compact
+    ? appLinks.filter((link) => link.href === "/chat" || link.href === "/settings")
+    : links;
+
   return (
-    <nav className="fixed top-0 w-full z-50 border-b border-border-1 bg-void/80 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-6 h-14 flex items-center justify-between">
-        <Link href="/" className="flex items-center gap-2">
-          <Zap size={18} className="text-plasma" />
-          <span className="font-display font-semibold text-chrome tracking-tight text-sm">
-            ops<span className="text-plasma">-pilot</span>
-          </span>
+    <header className={variant === "workspace" ? "site-header site-header--workspace" : "site-header"}>
+      <div className="site-nav">
+        <Link href="/" className="site-brand" onClick={() => setOpen(false)}>
+          <span className="site-brand-mark"><AudioWaveform size={19} /></span>
+          <span>ops<span className="site-brand-accent">-pilot</span></span>
         </Link>
-
-        {variant === "home" && (
-          <div className="flex items-center gap-5 text-xs font-mono">
-            <a
-              href="#orchestration"
-              className="text-chrome-dim hover:text-plasma transition-colors hidden md:block"
-            >
-              Orchestration
-            </a>
+        <nav aria-label="Main navigation" id="site-navigation" className="site-nav-links" data-open={open}>
+          {visibleLinks.map(({ href, label }) => (
             <Link
-              href="/help"
-              className="text-chrome-dim hover:text-plasma transition-colors hidden sm:block"
+              key={href}
+              href={href}
+              aria-current={href === pathname ? "page" : undefined}
+              onClick={() => setOpen(false)}
             >
-              Help
+              {standalone && href === "#orchestration" ? "Analysis modes" : label}
             </Link>
-            <Link
-              href="/contact"
-              className="text-chrome-dim hover:text-plasma transition-colors hidden sm:block"
-            >
-              Contact
+          ))}
+        </nav>
+        <div className="site-nav-actions">
+          {home && (
+            <Link href="/chat" className="site-launch" onClick={() => setOpen(false)}>
+              LAUNCH <ArrowUpRight size={15} />
             </Link>
-            <Link
-              href="/settings"
-              className="text-chrome-dim hover:text-plasma transition-colors hidden sm:block"
-            >
-              Settings
-            </Link>
-            <Link
-              href="/chat"
-              className="px-4 py-1.5 bg-plasma text-void font-display font-semibold rounded text-xs hover:bg-plasma-dim transition-colors"
-            >
-              LAUNCH
-            </Link>
-          </div>
-        )}
-
-        {variant === "inner" && (
-          <div className="flex items-center gap-5 text-xs font-mono text-chrome-dim">
-            <Link href="/" className="hover:text-plasma transition-colors">
-              Home
-            </Link>
-            <Link href="/chat" className="hover:text-plasma transition-colors">
-              Chat
-            </Link>
-            <Link
-              href="/settings"
-              className="hover:text-plasma transition-colors"
-            >
-              Settings
-            </Link>
-          </div>
-        )}
-
-        {variant === "auth" && (
-          <div className="flex items-center gap-5 text-xs font-mono text-chrome-dim">
-            <Link href="/" className="hover:text-plasma transition-colors">
-              Home
-            </Link>
-            <Link href="/chat" className="hover:text-plasma transition-colors">
-              Chat
-            </Link>
-            <Link
-              href="/settings"
-              className="hover:text-plasma transition-colors"
-            >
-              Settings
-            </Link>
-          </div>
-        )}
+          )}
+          <ProfileMenu />
+          <button
+            type="button"
+            className="site-menu-button"
+            aria-label={open ? "Close navigation" : "Open navigation"}
+            aria-controls="site-navigation"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </div>
       </div>
-    </nav>
+    </header>
   );
 }

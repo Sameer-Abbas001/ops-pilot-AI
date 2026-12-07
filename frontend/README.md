@@ -283,7 +283,7 @@ All API calls use a JWT Bearer token stored in an HTTP-only cookie (set by the b
 
 ## Settings and LLM Configuration
 
-The `/settings` page shows the active Ollama model. Set the server's `LLM_MODEL` and `OLLAMA_BASE_URL` to change it, then restart the backend. The AWS deployment also manages GitHub and Terraform integration settings on the server.
+The `/settings` page shows the active AI model and runtime. Configure the model on the backend using the [model configuration guide](../README.md#model-configuration). The AWS deployment also manages GitHub and Terraform integration settings on the server.
 
 ---
 

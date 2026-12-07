@@ -7,10 +7,8 @@ from app.api.deps import get_current_user
 from app.db.models import User
 from app.db.postgres import get_db
 from app.schemas.settings import (
-    GitHubConfigPayload,
     LLMConfigPayload,
     SettingsResponse,
-    TerraformConfigPayload,
     UserPreferencesPayload,
     UserPreferencesResponse,
 )
@@ -18,34 +16,18 @@ from app.services.settings_service import SettingsService
 from settings import settings
 
 router = APIRouter()
+runtime_router = APIRouter()
 
 
 @router.post("/llm", response_model=SettingsResponse)
 async def update_llm_config(payload: LLMConfigPayload) -> SettingsResponse:
-    raise HTTPException(403, "Ollama configuration is managed by the server.")
+    raise HTTPException(403, "Model configuration is managed by the server.")
 
 
-def require_runtime_integration_settings() -> None:
-    if not settings.ENABLE_RUNTIME_INTEGRATION_SETTINGS:
-        raise HTTPException(403, "Integration settings are managed by the server.")
-
-
-@router.post(
-    "/github",
-    response_model=SettingsResponse,
-    dependencies=[Depends(require_runtime_integration_settings)],
-)
-async def update_github_config(payload: GitHubConfigPayload) -> SettingsResponse:
-    return SettingsService().update_runtime_github(payload)
-
-
-@router.post(
-    "/terraform",
-    response_model=SettingsResponse,
-    dependencies=[Depends(require_runtime_integration_settings)],
-)
-async def update_terraform_config(payload: TerraformConfigPayload) -> SettingsResponse:
-    return SettingsService().update_runtime_terraform(payload)
+@router.post("/github", include_in_schema=False)
+@router.post("/terraform", include_in_schema=False)
+async def reject_runtime_integration_update() -> None:
+    raise HTTPException(403, "Integration credentials are managed by the server.")
 
 
 @router.get("/preferences", response_model=UserPreferencesResponse)
@@ -65,16 +47,19 @@ async def save_user_preferences(
     return await SettingsService(db).save_preferences(current_user, payload)
 
 
-@router.get("/", response_model=dict)
+@runtime_router.get("/", response_model=dict)
 async def get_current_settings() -> dict:
     return {
-        "llm_provider": "ollama",
+        "llm_provider": settings.LLM_PROVIDER,
         "llm_model": settings.LLM_MODEL,
+        "llm_quick_model": settings.LLM_QUICK_MODEL or settings.LLM_MODEL,
         "llm_temperature": settings.LLM_TEMPERATURE,
         "llm_max_retries": settings.LLM_MAX_RETRIES,
-        "runtime_integration_settings": settings.ENABLE_RUNTIME_INTEGRATION_SETTINGS,
-        "github_token_set": bool(settings.GITHUB_TOKEN),
-        "terraform_token_set": bool(settings.TERRAFORM_CLOUD_TOKEN),
+        "runtime_integration_settings": False,
+        "guest_analysis_enabled": settings.ALLOW_GUEST_ANALYSIS or settings.STATELESS_CHAT,
+        "stateless_chat": settings.STATELESS_CHAT,
+        "github_token_set": not settings.STATELESS_CHAT and bool(settings.GITHUB_TOKEN),
+        "terraform_token_set": not settings.STATELESS_CHAT and bool(settings.TERRAFORM_CLOUD_TOKEN),
         "pii_scrubbing": settings.ENABLE_PII_SCRUBBING,
         "injection_protection": settings.ENABLE_PROMPT_INJECTION_PROTECTION,
     }

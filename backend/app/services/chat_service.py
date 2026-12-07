@@ -28,18 +28,19 @@ class ChatService:
         logger.info(f"[ChatService] Created chat {chat.id} for user {user_id}")
         return ChatResponse.model_validate(chat)
 
-    async def get_chat(
-        self,
-        session_id: str,
-        user_id: _uuid.UUID | None = None,
-    ) -> ChatResponse | None:
-        result = await self._db.execute(select(Chat).where(Chat.id == _uuid.UUID(session_id)))
+    async def get_chat(self, session_id: str, user_id: _uuid.UUID) -> ChatResponse:
+        return ChatResponse.model_validate(await self._get_owned_chat(session_id, user_id))
+
+    async def _get_owned_chat(self, session_id: str, user_id: _uuid.UUID) -> Chat:
+        try:
+            chat_id = _uuid.UUID(session_id)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found") from exc
+        result = await self._db.execute(select(Chat).where(Chat.id == chat_id, Chat.user_id == user_id))
         chat = result.scalar_one_or_none()
-        if not chat:
-            return None
-        if user_id and chat.user_id and chat.user_id != user_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-        return ChatResponse.model_validate(chat)
+        if chat is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
+        return chat
 
     async def list_chats(self, user_id: _uuid.UUID) -> list[ChatResponse]:
         result = await self._db.execute(
@@ -48,12 +49,7 @@ class ChatService:
         return [ChatResponse.model_validate(c) for c in result.scalars().all()]
 
     async def delete_chat(self, session_id: str, user_id: _uuid.UUID) -> None:
-        result = await self._db.execute(select(Chat).where(Chat.id == _uuid.UUID(session_id)))
-        chat = result.scalar_one_or_none()
-        if not chat:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
-        if chat.user_id != user_id:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+        chat = await self._get_owned_chat(session_id, user_id)
         await self._db.delete(chat)
         await self._db.commit()
 
@@ -68,13 +64,19 @@ class ChatService:
         await self._db.refresh(msg)
         return MessageResponse.model_validate(msg)
 
-    async def get_messages(self, session_id: str) -> list[MessageResponse]:
-        result = await self._db.execute(
-            select(Message)
-            .where(Message.chat_id == _uuid.UUID(session_id))
-            .order_by(Message.timestamp.asc())
-        )
-        return [MessageResponse.model_validate(m) for m in result.scalars().all()]
+    async def get_messages(
+        self, session_id: str, *, limit: int | None = None
+    ) -> list[MessageResponse]:
+        query = select(Message).where(Message.chat_id == _uuid.UUID(session_id))
+        if limit is not None:
+            query = query.order_by(Message.timestamp.desc(), Message.id.desc()).limit(limit)
+        else:
+            query = query.order_by(Message.timestamp.asc())
+        result = await self._db.execute(query)
+        messages = list(result.scalars().all())
+        if limit is not None:
+            messages.reverse()
+        return [MessageResponse.model_validate(message) for message in messages]
 
     async def record_execution(
         self,

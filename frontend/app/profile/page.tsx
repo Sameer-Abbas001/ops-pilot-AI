@@ -5,41 +5,22 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { Code, Github, KeyRound, LogIn, LogOut, Settings, User } from "lucide-react";
 import { clearTokens, getAccessToken, getMe, UserPublic } from "../lib/apis";
+import { isChatOnlyEnabled } from "../lib/chat-only";
+import { ChatSignOutButton } from "../components/ChatAccountForm";
+import { useRuntimeSettings } from "../components/RuntimeSettingsProvider";
 import NavBar from "../components/NavBar";
 import PageFooter from "../components/PageFooter";
-
-type GitHubConfig = {
-  github_token: string;
-  github_repo: string;
-};
-
-function readJson<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function mask(value: string) {
-  if (!value) return "Not configured";
-  if (value.length <= 8) return "Configured";
-  return `${value.slice(0, 4)}...${value.slice(-4)}`;
-}
 
 export default function ProfilePage() {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
-  const [github, setGithub] = useState<GitHubConfig>({
-    github_token: "",
-    github_repo: "",
-  });
+  const runtime = useRuntimeSettings();
+  const standalone = isChatOnlyEnabled();
+  const account = standalone ? runtime?.chat_account : null;
+  const accountLoading = standalone ? runtime === undefined : loading;
 
   useEffect(() => {
-    setGithub(readJson("ops_pilot_github_config", github));
-
+    if (standalone) return;
     if (!getAccessToken()) {
       setLoading(false);
       return;
@@ -49,8 +30,7 @@ export default function ProfilePage() {
       .then(setUser)
       .catch(() => setUser(null))
       .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [standalone]);
 
   function logout() {
     clearTokens();
@@ -78,22 +58,35 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          {!loading && !user && (
+          {standalone && accountLoading && <p role="status">Loading account…</p>}
+
+          {account && (
+            <section className="flex flex-wrap items-center justify-between gap-4 bg-surface-1 border border-border-1 rounded-xl p-6 mb-6">
+              <div className="min-w-0 [overflow-wrap:anywhere]">
+                <h2 className="font-display font-semibold mb-1">Signed in as</h2>
+                <p className="text-sm font-mono text-chrome-dim">{account.email}</p>
+              </div>
+              <ChatSignOutButton />
+            </section>
+          )}
+
+          {!accountLoading && !account && !user && (
             <section className="bg-surface-1 border border-border-1 rounded-xl p-6 mb-6">
               <h2 className="font-display font-semibold mb-2">
                 You are not signed in
               </h2>
               <p className="text-sm font-mono text-chrome-dim mb-5">
-                Sign in or create an account to sync chat sessions with the
-                backend.
+                {standalone
+                  ? "Open Incident Chat to sign in."
+                  : "Sign in or create an account to sync chat sessions with the backend."}
               </p>
               <div className="flex flex-wrap gap-3">
                 <Link
-                  href="/login"
+                  href={standalone ? "/chat" : "/login"}
                   className="inline-flex items-center gap-2 px-5 py-3 bg-plasma text-void rounded-lg font-display font-bold text-sm"
                 >
                   <LogIn size={15} />
-                  Login
+                  Sign in
                 </Link>
               </div>
             </section>
@@ -101,8 +94,8 @@ export default function ProfilePage() {
 
           {user && (
             <section className="bg-surface-1 border border-border-1 rounded-xl p-6 mb-6">
-              <div className="flex items-center justify-between gap-4">
-                <div>
+              <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
                   <h2 className="font-display font-semibold mb-1">
                     {user.username}
                   </h2>
@@ -116,7 +109,7 @@ export default function ProfilePage() {
                 </div>
                 <button
                   onClick={logout}
-                  className="inline-flex items-center gap-2 px-4 py-2 border border-border-2 rounded-lg text-xs font-mono text-chrome-dim hover:border-ember hover:text-ember"
+                  className="inline-flex shrink-0 items-center gap-2 px-4 py-2 border border-border-2 rounded-lg text-xs font-mono text-chrome-dim hover:border-ember hover:text-ember"
                 >
                   <LogOut size={14} />
                   Logout
@@ -132,29 +125,25 @@ export default function ProfilePage() {
                 <h2 className="font-display font-semibold">LLM Settings</h2>
               </div>
               <p className="text-sm font-mono text-chrome-dim">
-                Ops-Pilot uses the server&apos;s Ollama model.{" "}
+                Ops-Pilot uses the AI model configured by the server administrator.{" "}
                 <Link href="/settings" className="text-plasma hover:underline">
                   View active model
                 </Link>
               </p>
             </section>
 
-            <section className="bg-surface-1 border border-border-1 rounded-xl p-6">
+            {!standalone && <section className="bg-surface-1 border border-border-1 rounded-xl p-6">
               <div className="flex items-center gap-2 mb-5">
                 <Github size={17} className="text-plasma" />
                 <h2 className="font-display font-semibold">GitHub Settings</h2>
               </div>
-              <div className="space-y-3 text-sm font-mono">
-                <p>
-                  <span className="text-chrome-dim">Token:</span>{" "}
-                  {mask(github.github_token)}
-                </p>
-                <p>
-                  <span className="text-chrome-dim">Default repo:</span>{" "}
-                  {github.github_repo || "Not configured"}
-                </p>
-              </div>
-            </section>
+              <p className="text-sm font-mono text-chrome-dim">
+                GitHub credentials are managed by the server administrator.{" "}
+                <Link href="/settings#integrations" className="text-plasma hover:underline">
+                  View integration status
+                </Link>
+              </p>
+            </section>}
           </div>
 
           <section className="mt-6 bg-surface-1 border border-border-1 rounded-xl p-6">
@@ -163,7 +152,7 @@ export default function ProfilePage() {
               <h2 className="font-display font-semibold">About Ops-Pilot & Developer</h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
-              <div className="space-y-1.5 text-chrome-dim">
+              <div className="min-w-0 space-y-1.5 text-chrome-dim [overflow-wrap:anywhere]">
                 <p>
                   <span className="text-chrome font-semibold">Developer:</span> Sameer Abbas
                 </p>

@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -21,6 +23,10 @@ class GraphAnalyzerQueryInput(BaseModel):
 
 
 class GraphAnalyzerQueryOutput(BaseModel):
+    evidence_source: Literal["neo4j", "unavailable"] = "unavailable"
+    runbooks: list[dict] = Field(default_factory=list)
+    ownership: list[dict] = Field(default_factory=list)
+    config_changes: list[dict] = Field(default_factory=list)
     affected_services: list[ServiceNode] = Field(default_factory=list)
     dependency_edges: list[DependencyEdge] = Field(default_factory=list)
     upstream_services: list[str] = Field(default_factory=list)

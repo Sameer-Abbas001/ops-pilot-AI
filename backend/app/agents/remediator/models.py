@@ -18,6 +18,7 @@ class EscalationPath(BaseModel):
 
 class RemediatorInput(BaseModel):
     service: str
+    request: str = ""
     severity: str
     primary_cause: str
     causal_chain: list[dict]

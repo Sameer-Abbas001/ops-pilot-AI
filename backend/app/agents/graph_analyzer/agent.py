@@ -12,33 +12,40 @@ dependency lookup. It queries:
   - Configuration change events
   - Cross-cluster impact estimation
 
-The raw graph data is synthesised by the LLM into a structured output
-consumed by the RootCauseFinderAgent and RemediatorAgent.
+The structured output contains only records returned by the configured graph.
 """
 
 from __future__ import annotations
 
-from app.core import BaseAgent, format_prompt
+import asyncio
+
+from neo4j import READ_ACCESS
+
 from app.db.neo4j import neo4j_driver
 from logger import logger
+from settings import settings
 
 from .models import GraphAnalyzerQueryInput, GraphAnalyzerQueryOutput
 
 
-class GraphAnalyzerAgent(BaseAgent):
-    def __init__(self, **kwargs) -> None:
-        super().__init__("graph_analyzer", **kwargs)
-        self._chain = self._build_chain(GraphAnalyzerQueryOutput)
+class GraphAnalyzerAgent:
 
     # Neo4j queries
 
-    async def _query_neo4j(self, service: str, entities: list[str]) -> dict:
+    async def _query_neo4j(self, service: str, entities: list[str]) -> dict | None:
         try:
-            async with neo4j_driver.session() as session:
+            async with neo4j_driver.session(default_access_mode=READ_ACCESS) as session:
+                result = await session.run(
+                    "RETURN EXISTS { MATCH (:OpsPilotDemoData) } OR "
+                    "EXISTS { MATCH (:Incident {id:'INC-001', "
+                    "description:'Checkout latency spike post-deploy'}) } AS demo"
+                )
+                if (await result.single())["demo"]:
+                    return None
                 # 1. Direct dependencies (1 hop)
                 deps = await (
                     await session.run(
-                        "MATCH (s:Service {name:$s})-[r]->(dep) "
+                        "MATCH (s:Service {name:$s})-[r:DEPENDS_ON]->(dep) "
                         "RETURN dep.name AS name, dep.type AS type, "
                         "dep.status AS status, type(r) AS relation LIMIT 20",
                         s=service,
@@ -71,7 +78,7 @@ class GraphAnalyzerAgent(BaseAgent):
                         "MATCH (d:Deployment)-[:DEPLOYED_IN]->(s:Service) "
                         "WHERE s.name IN $names "
                         "RETURN d.id AS id, d.version AS version, "
-                        "d.status AS status, d.timestamp AS timestamp, "
+                        "d.status AS status, toString(d.timestamp) AS timestamp, "
                         "d.author AS author, s.name AS service "
                         "ORDER BY d.timestamp DESC LIMIT 10",
                         names=blast_names,
@@ -84,7 +91,7 @@ class GraphAnalyzerAgent(BaseAgent):
                         "MATCH (i:Incident)-[:AFFECTS]->(s:Service {name:$s}) "
                         "RETURN i.id AS id, i.severity AS severity, "
                         "i.description AS description, i.status AS status, "
-                        "i.timestamp AS timestamp "
+                        "toString(i.timestamp) AS timestamp "
                         "ORDER BY i.timestamp DESC LIMIT 10",
                         s=service,
                     )
@@ -116,7 +123,7 @@ class GraphAnalyzerAgent(BaseAgent):
                     await session.run(
                         "MATCH (c:ConfigChange)-[:APPLIED_TO]->(s:Service {name:$s}) "
                         "RETURN c.id AS id, c.key AS key, c.old_value AS old_value, "
-                        "c.new_value AS new_value, c.timestamp AS timestamp "
+                        "c.new_value AS new_value, toString(c.timestamp) AS timestamp "
                         "ORDER BY c.timestamp DESC LIMIT 5",
                         s=service,
                     )
@@ -150,100 +157,58 @@ class GraphAnalyzerAgent(BaseAgent):
                 }
 
         except Exception as exc:
-            logger.warning(f"[GraphAnalyzerAgent] Neo4j unavailable: {exc}. Using mock.")
-            return self._mock_data(service)
-
-    @staticmethod
-    def _mock_data(service: str) -> dict:
-        return {
-            "dependencies": [
-                {
-                    "name": "postgres-primary",
-                    "type": "Database",
-                    "status": "healthy",
-                    "relation": "DEPENDS_ON",
-                },
-                {
-                    "name": "redis-cache",
-                    "type": "Cache",
-                    "status": "degraded",
-                    "relation": "DEPENDS_ON",
-                },
-                {
-                    "name": "payment-service",
-                    "type": "Service",
-                    "status": "healthy",
-                    "relation": "DEPENDS_ON",
-                },
-            ],
-            "upstream": [{"name": "api-gateway", "type": "Service", "status": "degraded"}],
-            "blast_radius": [
-                {"name": "postgres-primary", "type": "Database", "status": "healthy", "hops": 1},
-                {"name": "redis-cache", "type": "Cache", "status": "degraded", "hops": 1},
-                {"name": "payment-service", "type": "Service", "status": "healthy", "hops": 1},
-                {"name": "api-gateway", "type": "Service", "status": "degraded", "hops": 0},
-            ],
-            "deployments": [
-                {
-                    "id": "deploy-001",
-                    "version": "v2.3.1",
-                    "timestamp": "2024-01-15T10:30:00Z",
-                    "status": "completed",
-                    "author": "ci-bot",
-                    "service": service,
-                }
-            ],
-            "incidents": [
-                {
-                    "id": "INC-001",
-                    "severity": "P1",
-                    "description": "High latency",
-                    "status": "resolved",
-                    "timestamp": "2024-01-10T11:00:00Z",
-                }
-            ],
-            "runbooks": [
-                {
-                    "service": service,
-                    "id": "RB-001",
-                    "title": "Checkout Rollback",
-                    "url": "https://wiki.internal/runbooks/checkout-rollback",
-                }
-            ],
-            "ownership": [
-                {"service": service, "team": "checkout-team", "slack": "#checkout-squad"}
-            ],
-            "config_changes": [],
-            "entity_incidents": [],
-        }
-
-    # Run
+            logger.warning(f"[GraphAnalyzerAgent] Neo4j unavailable ({type(exc).__name__})")
+            return None
 
     async def run(self, inp: GraphAnalyzerQueryInput) -> GraphAnalyzerQueryOutput:
-        self._log(f"Deep graph traversal for service={inp.service}")
-        raw = await self._query_neo4j(inp.service, inp.entities)
+        if not settings.NEO4J_LIVE_EVIDENCE or neo4j_driver is None:
+            return GraphAnalyzerQueryOutput(graph_summary="Verified Neo4j evidence is disabled.")
 
-        user_msg = format_prompt(
-            self._prompts["user_template"],
-            service=inp.service,
-            incident_type=inp.incident_type,
-            entities=inp.entities,
-            dependencies=raw["dependencies"],
-            upstream=raw["upstream"],
-            blast_radius=raw["blast_radius"],
-            deployments=raw["deployments"],
-            incidents=raw["incidents"],
+        try:
+            async with asyncio.timeout(5):
+                raw = await self._query_neo4j(inp.service, inp.entities)
+        except TimeoutError:
+            raw = None
+        if raw is None:
+            return GraphAnalyzerQueryOutput(
+                graph_summary="Verified Neo4j evidence is unavailable or the database contains demo data."
+            )
+        if not any(raw.values()):
+            return GraphAnalyzerQueryOutput(graph_summary="Neo4j returned no matching incident evidence.")
+
+        service_nodes = {
+            row["name"]: {
+                "name": row["name"],
+                "type": row.get("type") or "Unknown",
+                "status": row.get("status") or "unknown",
+            }
+            for group in ("dependencies", "blast_radius", "upstream")
+            for row in raw[group]
+            if row.get("name")
+        }
+        dependencies = [row for row in raw["dependencies"] if row.get("name")]
+        upstream = [row["name"] for row in raw["upstream"] if row.get("name")]
+        downstream = list(dict.fromkeys(
+            row["name"] for group in ("dependencies", "blast_radius")
+            for row in raw[group] if row.get("name")
+        ))
+        return GraphAnalyzerQueryOutput(
+            evidence_source="neo4j",
+            affected_services=list(service_nodes.values()),
+            dependency_edges=[
+                {"source": inp.service, "target": row["name"], "relation": row["relation"]}
+                for row in dependencies
+            ] + [
+                {"source": name, "target": inp.service, "relation": "DEPENDS_ON"}
+                for name in upstream
+            ],
+            upstream_services=upstream,
+            downstream_services=downstream,
+            blast_radius_count=len(service_nodes),
+            recent_deployments=raw["deployments"],
+            related_incidents=raw["incidents"] + raw["entity_incidents"],
             runbooks=raw["runbooks"],
             ownership=raw["ownership"],
             config_changes=raw["config_changes"],
-            entity_incidents=raw["entity_incidents"],
+            graph_summary="Neo4j topology snapshot. Dependencies indicate potential impact; status may be stale.",
         )
-        messages = [
-            ("system", self._prompts["system"]),
-            ("human", user_msg),
-        ]
-        result: GraphAnalyzerQueryOutput = await self._chain.ainvoke(messages)
-        self._log(
-            f"blast_radius={result.blast_radius_count} services={len(result.affected_services)}"
-        )
-        return result

@@ -10,7 +10,7 @@ stream_handler.setFormatter(
 )
 
 handlers: list[logging.Handler] = [stream_handler]
-if settings.LOG_TO_FILE:
+if settings.LOG_TO_FILE and not settings.STATELESS_CHAT:
     log_dir = settings.LOG_DIR or "logs"
     os.makedirs(log_dir, exist_ok=True)
     handlers.append(logging.FileHandler(os.path.join(log_dir, "app.log"), encoding="utf-8"))

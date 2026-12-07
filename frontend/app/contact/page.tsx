@@ -14,16 +14,50 @@ import {
   Shield,
   User,
 } from "lucide-react";
+import { isChatOnlyEnabled } from "../lib/chat-only";
 import NavBar from "../components/NavBar";
 import PageFooter from "../components/PageFooter";
+import { ApiException, sendContact, type ContactDraft } from "../lib/apis";
+
+const contactEmail = "sanagsa2028@gmail.com";
+const initialDraft: ContactDraft = { name: "", email: "", topic: "Integration help", message: "" };
 
 export default function ContactPage() {
+  const [draft, setDraft] = useState(initialDraft);
   const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const standalone = isChatOnlyEnabled();
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmitted(true);
+    if (sending) return;
+    setError("");
+    if (!draft.name.trim() || !draft.message.trim()) {
+      setError("Enter your name and a message.");
+      return;
+    }
+    if (standalone) {
+      window.location.href = composeEmail;
+      return;
+    }
+    setSending(true);
+    try {
+      await sendContact(draft);
+      setSubmitted(true);
+      setDraft(initialDraft);
+    } catch (failure) {
+      setError(failure instanceof ApiException
+        ? failure.message
+        : "Could not confirm delivery. You can open your email app to send your message.");
+    } finally {
+      setSending(false);
+    }
   }
+
+  const composeEmail = `mailto:${contactEmail}?subject=${encodeURIComponent(
+    "Ops-Pilot contact | " + draft.topic
+  )}&body=${encodeURIComponent("Name: " + draft.name + "\nReply email: " + draft.email + "\n\n" + draft.message)}`;
 
   return (
     <div className="min-h-screen bg-void grid-bg text-chrome">
@@ -43,9 +77,9 @@ export default function ContactPage() {
             Talk to the Ops-Pilot team
           </h1>
           <p className="text-chrome-dim font-mono text-sm leading-relaxed mb-6">
-            Send integration questions, deployment issues, bug reports, or
-            feature requests. The form is local UI for now, so wire it to your
-            backend email or ticket endpoint when ready.
+            {standalone
+              ? "Send a bug report, deployment question, or feature request from your email app."
+              : "Send integration questions, deployment issues, bug reports, or feature requests."}
           </p>
 
           {/* Project Lead & Developer Details */}
@@ -65,8 +99,8 @@ export default function ContactPage() {
             <div className="space-y-2 text-xs font-mono text-chrome-dim pt-3 border-t border-border-1">
               <div className="flex items-center gap-2">
                 <Mail size={13} className="text-plasma shrink-0" />
-                <a href="mailto:sanagsa2028@gmail.com" className="hover:text-plasma transition-colors">
-                  sanagsa2028@gmail.com
+                <a href={"mailto:" + contactEmail} className="hover:text-plasma transition-colors">
+                  {contactEmail}
                 </a>
               </div>
               <div className="flex items-center gap-2">
@@ -91,12 +125,14 @@ export default function ContactPage() {
               {
                 icon: MessageSquare,
                 title: "Incident workflow feedback",
-                text: "Share missing agent steps, confusing evidence, or operator needs.",
+                text: "Share missing checks, confusing evidence, or operator needs.",
               },
               {
                 icon: Github,
-                title: "Repo Scanner setup",
-                text: "Ask about GitHub token scopes, repository format, and deployment metadata.",
+                title: standalone ? "Deployment help" : "Repo Scanner setup",
+                text: standalone
+                  ? "Ask about site setup, model configuration, or sign-in."
+                  : "Ask about GitHub token scopes, repository format, and deployment metadata.",
               },
               {
                 icon: Shield,
@@ -128,12 +164,11 @@ export default function ContactPage() {
           {submitted ? (
             <div className="min-h-[420px] flex flex-col items-center justify-center text-center">
               <CheckCircle2 size={42} className="text-plasma mb-4" />
-              <h2 className="font-display text-2xl font-bold mb-2">
-                Message captured
+              <h2 role="status" className="font-display text-2xl font-bold mb-2">
+                Message sent
               </h2>
               <p className="text-chrome-dim font-mono text-sm max-w-md">
-                The UI is working. Connect this form to your backend contact
-                endpoint to send real messages.
+                The mail server accepted your message.
               </p>
               <button
                 onClick={() => setSubmitted(false)}
@@ -144,32 +179,53 @@ export default function ContactPage() {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
+              {error && (
+                <div role="alert" className="space-y-2 rounded-lg border border-ember/40 bg-ember/10 p-3 text-sm">
+                  <p>{error}</p>
+                  <a href={composeEmail} className="inline-flex text-plasma underline underline-offset-4">
+                    Open email app
+                  </a>
+                </div>
+              )}
               <div>
-                <label className="block text-xs font-mono text-chrome-dim mb-2">
+                <label htmlFor="contact-name" className="block text-xs font-mono text-chrome-dim mb-2">
                   Name
                 </label>
                 <input
+                  id="contact-name"
+                  value={draft.name}
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  maxLength={120}
                   className="w-full bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome focus:outline-none focus:border-plasma"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-mono text-chrome-dim mb-2">
+                <label htmlFor="contact-email" className="block text-xs font-mono text-chrome-dim mb-2">
                   Email
                 </label>
                 <input
+                  id="contact-email"
                   type="email"
+                  value={draft.email}
+                  onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+                  maxLength={254}
                   className="w-full bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome focus:outline-none focus:border-plasma"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-mono text-chrome-dim mb-2">
+                <label htmlFor="contact-topic" className="block text-xs font-mono text-chrome-dim mb-2">
                   Topic
                 </label>
-                <select className="w-full bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome focus:outline-none focus:border-plasma">
+                <select
+                  id="contact-topic"
+                  value={draft.topic}
+                  onChange={(event) => setDraft({ ...draft, topic: event.target.value })}
+                  className="w-full bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome focus:outline-none focus:border-plasma"
+                >
                   <option>Integration help</option>
                   <option>Bug report</option>
                   <option>Feature request</option>
@@ -178,11 +234,15 @@ export default function ContactPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-mono text-chrome-dim mb-2">
+                <label htmlFor="contact-message" className="block text-xs font-mono text-chrome-dim mb-2">
                   Message
                 </label>
                 <textarea
+                  id="contact-message"
                   rows={8}
+                  value={draft.message}
+                  onChange={(event) => setDraft({ ...draft, message: event.target.value })}
+                  maxLength={4000}
                   className="w-full bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome focus:outline-none focus:border-plasma resize-y"
                   required
                 />
@@ -190,10 +250,11 @@ export default function ContactPage() {
 
               <button
                 type="submit"
-                className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-plasma text-void rounded-lg font-display font-bold hover:bg-plasma-dim transition-colors"
+                disabled={sending}
+                className="w-full flex items-center justify-center gap-2 px-5 py-3 bg-plasma text-void rounded-lg font-display font-bold hover:bg-plasma-dim transition-colors disabled:opacity-60"
               >
                 <Send size={16} />
-                Send Message
+                {standalone ? "Open email draft" : sending ? "Sending…" : "Send Message"}
               </button>
             </form>
           )}

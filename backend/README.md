@@ -16,7 +16,7 @@ FastAPI · LangGraph · CrewAI · LangChain · Neo4j · PostgreSQL · Redis · C
 - [Authentication and Authorization](#authentication-and-authorization)
 - [Security Guardrails](#security-guardrails)
 - [MCP Integrations](#mcp-integrations)
-- [Ollama Configuration](#ollama-configuration)
+- [Model Configuration](#model-configuration)
 - [API Structure](#api-structure)
 - [Alembic Migrations](#alembic-migrations)
 - [Celery Periodic Tasks](#celery-periodic-tasks)
@@ -40,7 +40,7 @@ uv sync
 cp .env.example .env
 ```
 
-Minimum required fields in `.env`:
+Example `.env` for a host-run backend with Ollama. See [model configuration](#model-configuration) for Bonsai.
 
 ```
 OLLAMA_BASE_URL=http://127.0.0.1:11434
@@ -53,7 +53,13 @@ For a backend running directly on your machine, use `localhost` as the database 
 ### 3. Start infrastructure
 
 ```
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis ollama
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis
+```
+
+If you selected Ollama, start its container and load the model.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait ollama
 docker compose exec ollama ollama pull qwen2.5:7b
 ```
 
@@ -139,7 +145,7 @@ backend/
         auth.py             POST /register, POST /login, POST /refresh, GET /me
         incident.py         POST /analyze (full synchronous analysis)
         chat.py             CRUD for chat sessions and message history
-        stream.py           GET /stream/incident (SSE streaming endpoint)
+        stream.py           POST /stream/incident (SSE streaming endpoint)
         health.py           GET /health
       deps.py               FastAPI dependencies: get_current_user, get_optional_user
       dtos.py               Re-exported Pydantic schemas for API boundary
@@ -147,7 +153,7 @@ backend/
     core/
       base_agent.py         BaseAgent abstract class all agents extend
       guardrails.py         Input sanitisation, injection detection, PII scrubbing
-      llm.py                LLM factory — builds an Ollama chat client
+      llm.py                LLM factory — builds the configured model client
       security.py           JWT encode/decode, bcrypt hashing, token verification
       utils.py              Shared utility functions
     db/
@@ -663,9 +669,9 @@ The Ops Inspector server is started automatically by the `MCPClientManager` as a
 
 ---
 
-## Ollama Configuration
+## Model Configuration
 
-Set `OLLAMA_BASE_URL` to the Ollama server URL and `LLM_MODEL` to a model installed on that server. The main agents and the CrewAI incident analysis use the same model through Ollama's chat completions API. Restart the API to apply changes.
+The main agents and CrewAI share the same model server. Use the [Bonsai and Ollama configuration guide](../README.md#model-configuration) to set the runtime, endpoint, and model. Restart the API and any Celery workers after a change.
 
 For AWS, follow the [EC2 deployment guide](../deploy/aws/README.md).
 
@@ -682,7 +688,7 @@ app/api/routes/
     chat.py                  /api/v1/chat/ CRUD + messages + executions
     stream.py                /api/v1/stream/incident (SSE)
     health.py                /health (liveness + DB connectivity)
-    settings.py              /api/v1/settings (active Ollama model and integration preferences)
+    settings.py              /api/v1/settings (active AI model and integration preferences)
 ```
 
 ---

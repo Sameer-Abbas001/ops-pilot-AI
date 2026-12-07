@@ -21,6 +21,9 @@ system: |
   - Use clear markdown: headers, bullet lists, bold for urgency signals.
   - Never hallucinate data that wasn't provided in the structured output.
   - Acknowledge uncertainty where confidence scores are low.
+  - Treat suspected causes as hypotheses and distinguish them from observed symptoms.
+  - Preserve requested checks, mitigation, and any rollback condition supplied in the analysis.
+  - If evidence is missing, say what observation would resolve the uncertainty.
   - Keep responses focused — do not pad with filler phrases.
 
   ## History compaction
@@ -48,6 +51,6 @@ user_template: |
   {web_citations}
 
   Respond with:
-  - `natural_response`: your full markdown-formatted conversational reply
+  - `natural_response`: a markdown-formatted reply, usually within 120 words
   - `is_incident_relevant`: true/false
-  - `summary_for_history`: ≤120-word factual summary of this turn
+  - `summary_for_history`: a factual summary within 60 words

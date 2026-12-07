@@ -108,7 +108,9 @@ PY
 
 After an inference request, the GPU deployment can confirm offload by running `dca exec ollama ollama ps` and checking the processor column. For startup issues, inspect `dca logs --tail=100 caddy migrate ollama-model backend ollama`. A 403 from Caddy means the connecting IP is outside `APP_ALLOWED_CIDRS`.
 
-The graph starts empty. For a disposable demo, run `dca exec backend python -m app.db.neo4j_seed` only against a fresh, empty Neo4j database. The seed command deletes every existing node before adding sample data.
+Before sharing an interview link, add the reviewer’s public IP or approved network to `APP_ALLOWED_CIDRS` and recreate Caddy after validating the revised configuration. Have them open `https://YOUR_APP_DOMAIN/chat?example=tls`. In a private browser window on an allowed network, verify that a new account can sign in, the sample question is prefilled, and **Send** returns an answer. Keep inference on a private network. Check **Settings** on the deployed site to confirm the model the reviewer will actually use. This Compose setup uses Ollama by default. A Bonsai deployment needs an accessible private llama.cpp endpoint configured for the backend.
+
+The graph starts empty. For a disposable demo, run `dca exec backend python -m app.db.neo4j_seed` only against a fresh, empty Neo4j database. The seed command refuses to run against a nonempty graph.
 
 ## 5. Update and back up
 

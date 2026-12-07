@@ -1,149 +1,127 @@
-/**
- * stream.test.ts
- * Tests for the streamIncident() SSE helper.
- * We mock EventSource since jsdom doesn't implement it.
- */
+/** @jest-environment node */
 import { streamIncident, ApiException } from "../lib/apis";
 import Cookies from "js-cookie";
 
 jest.mock("js-cookie", () => ({ get: jest.fn() }));
-const mockCookies = Cookies as jest.Mocked<typeof Cookies>;
-
-// ---------------------------------------------------------------------------
-// Minimal EventSource mock
-// ---------------------------------------------------------------------------
-type Listener = (e: MessageEvent) => void;
-
-class MockEventSource {
-  url: string;
-  listeners: Record<string, Listener[]> = {};
-  onerror: (() => void) | null = null;
-  static instance: MockEventSource;
-
-  constructor(url: string) {
-    this.url = url;
-    MockEventSource.instance = this;
-  }
-
-  addEventListener(type: string, fn: Listener) {
-    this.listeners[type] = this.listeners[type] ?? [];
-    this.listeners[type].push(fn);
-  }
-
-  emit(type: string, data: unknown) {
-    (this.listeners[type] ?? []).forEach((fn) =>
-      fn({ data: JSON.stringify(data) } as MessageEvent),
-    );
-  }
-
-  close = jest.fn();
-}
+const mockFetch = jest.fn();
 
 beforeEach(() => {
   jest.clearAllMocks();
-  (mockCookies.get as jest.Mock).mockReturnValue(undefined);
-  (global as unknown as { EventSource: typeof MockEventSource }).EventSource =
-    MockEventSource;
+  global.fetch = mockFetch;
+  (Cookies.get as jest.Mock).mockReturnValue(undefined);
 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-describe("streamIncident()", () => {
-  it("calls onEvent for each SSE event type", () => {
-    const onEvent = jest.fn();
-    const onDone = jest.fn();
-    const onError = jest.fn();
+function responseWithChunks(...chunks: string[]) {
+  const encoder = new TextEncoder();
+  return new Response(new ReadableStream({
+    start(controller) {
+      chunks.forEach((chunk) => controller.enqueue(encoder.encode(chunk)));
+      controller.close();
+    },
+  }), { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+}
 
-    streamIncident("checkout down", null, "", [], onEvent, onDone, onError);
-
-    const es = MockEventSource.instance;
-    es.emit("step", { agent: "classifier", step: "classify", status: "ok" });
-    es.emit("result", { agent: "remediator", step: "fix", status: "done" });
-
-    expect(onEvent).toHaveBeenCalledTimes(2);
-    expect(onEvent.mock.calls[0][0]).toMatchObject({
-      event: "step",
-      agent: "classifier",
-    });
-    expect(onEvent.mock.calls[1][0]).toMatchObject({
-      event: "result",
-      agent: "remediator",
-    });
+test("sends incident text and uploads only in the body and authentication only in the header", async () => {
+  (Cookies.get as jest.Mock).mockReturnValue("test-token");
+  mockFetch.mockResolvedValue(responseWithChunks(
+    ": ping\r\n\r\nevent: session\r\ndata: {\"session_id\":\"saved\"}\r",
+    "\n\r\nevent: result\ndata: {\"data\":{\"natural_response\":\"done\"}}\n\n",
+    "event: done\ndata: {\"session_id\":\"saved\"}\n\n",
+  ));
+  const onEvent = jest.fn();
+  const onError = jest.fn();
+  const completed = new Promise<string>((resolve) => {
+    streamIncident("private incident", "saved", "uploaded text", ["orchestrator"],
+      onEvent, resolve, onError, ["a,b.txt"], "quick");
   });
 
-  it("calls onDone with session_id on done event", () => {
-    const onDone = jest.fn();
-    streamIncident("q", null, "", [], jest.fn(), onDone, jest.fn());
-
-    MockEventSource.instance.emit("done", { session_id: "sess-xyz" });
-    expect(onDone).toHaveBeenCalledWith("sess-xyz");
-    expect(MockEventSource.instance.close).toHaveBeenCalled();
+  expect(await completed).toBe("saved");
+  const [url, request] = mockFetch.mock.calls[0];
+  expect(new URL(url).search).toBe("");
+  expect(request.method).toBe("POST");
+  expect(request.headers.Authorization).toBe("Bearer test-token");
+  expect(JSON.parse(request.body)).toEqual({
+    query: "private incident",
+    session_id: "saved",
+    document_context: "uploaded text",
+    document_filenames: ["a,b.txt"],
+    enabled_agents: ["orchestrator"],
+    response_mode: "quick",
   });
-
-  it("calls onError with ApiException on error_event", () => {
-    const onError = jest.fn();
-    streamIncident("q", null, "", [], jest.fn(), jest.fn(), onError);
-
-    MockEventSource.instance.emit("error_event", {
-      detail: "Agent failed",
-      code: "E_AGENT",
-    });
-    expect(onError).toHaveBeenCalledWith(expect.any(ApiException));
-    expect(MockEventSource.instance.close).toHaveBeenCalled();
-  });
-
-  it("calls onError with generic Error on onerror", () => {
-    const onError = jest.fn();
-    streamIncident("q", null, "", [], jest.fn(), jest.fn(), onError);
-
-    MockEventSource.instance.onerror?.();
-    expect(onError).toHaveBeenCalledWith(expect.any(ApiException));
-    expect(MockEventSource.instance.close).toHaveBeenCalled();
-  });
-
-  it("appends token to URL when access token is present", () => {
-    (mockCookies.get as jest.Mock).mockReturnValue("tok-abc");
-    streamIncident("q", null, "", [], jest.fn(), jest.fn(), jest.fn());
-    expect(MockEventSource.instance.url).toContain("token=tok-abc");
-  });
-
-  it("appends session_id to URL when provided", () => {
-    streamIncident("q", "sess-1", "", [], jest.fn(), jest.fn(), jest.fn());
-    expect(MockEventSource.instance.url).toContain("session_id=sess-1");
-  });
-
-  it("returns a cleanup function that closes the EventSource", () => {
-    const cleanup = streamIncident(
-      "q",
-      null,
-      "",
-      [],
-      jest.fn(),
-      jest.fn(),
-      jest.fn(),
-    );
-    cleanup();
-    expect(MockEventSource.instance.close).toHaveBeenCalled();
-  });
-
-  it("includes document_context when non-empty", () => {
-    streamIncident(
-      "q",
-      null,
-      "some context",
-      [],
-      jest.fn(),
-      jest.fn(),
-      jest.fn(),
-    );
-    expect(MockEventSource.instance.url).toContain(
-      "document_context=some+context",
-    );
-  });
-
-  it("omits document_context when whitespace only", () => {
-    streamIncident("q", null, "   ", [], jest.fn(), jest.fn(), jest.fn());
-    expect(MockEventSource.instance.url).not.toContain("document_context");
-  });
+  expect(onEvent.mock.calls).toEqual([
+    [{ event: "session", session_id: "saved", data: { session_id: "saved" } }],
+    [{ event: "result", data: { natural_response: "done" } }],
+  ]);
+  expect(onError).not.toHaveBeenCalled();
 });
+
+test("reports an HTTP or stream failure instead of reconnecting", async () => {
+  mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Sign in" }), {
+    status: 401, headers: { "Content-Type": "application/json" },
+  })).mockResolvedValueOnce(responseWithChunks(
+    "event: error_event\ndata: {\"detail\":\"timed out\",\"code\":\"ANALYSIS_TIMEOUT\"}\n\n",
+  ));
+  const run = () => new Promise<Error>((resolve) => {
+    streamIncident("question", null, "", [], jest.fn(), jest.fn(), resolve);
+  });
+  await expect(run()).resolves.toMatchObject({ status: 401, message: "Sign in" });
+  const streamError = await run();
+  expect(streamError).toBeInstanceOf(ApiException);
+  expect(streamError).toMatchObject({ body: { code: "ANALYSIS_TIMEOUT" } });
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+});
+
+test("treats a disconnected stream as incomplete", async () => {
+  mockFetch.mockResolvedValue(responseWithChunks(": ping\n\n"));
+  const error = await new Promise<Error>((resolve) => {
+    streamIncident("question", null, "", [], jest.fn(), jest.fn(), resolve);
+  });
+  expect(error.message).toMatch(/closed before completion/);
+});
+
+test("cancel aborts the request without reporting an analysis error", async () => {
+  const error = jest.fn();
+  const done = jest.fn();
+  mockFetch.mockImplementation((_url: string, { signal }: RequestInit) => (
+    new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason));
+    })
+  ));
+  const stop = streamIncident("question", null, "", [], jest.fn(), done, error);
+  stop();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(mockFetch.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(done).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+});
+
+test.each(["quick", "analysis"] as const)(
+  "chat-only %s uses same-origin JSON without account, history, or upload data",
+  async (mode) => {
+    const env = jest.replaceProperty(process, "env", {
+      ...process.env,
+      NEXT_PUBLIC_CHAT_ONLY: "true",
+    });
+    try {
+      (Cookies.get as jest.Mock).mockReturnValue("old-token");
+      mockFetch.mockResolvedValue(Response.json({ answer: "Check upstream latency." }));
+      const onEvent = jest.fn();
+      await new Promise<void>((resolve, reject) => {
+        streamIncident("Why is checkout slow?", "old-chat", "old-file", [],
+          onEvent, () => resolve(), reject, ["old-file.txt"], mode);
+      });
+
+      const [url, request] = mockFetch.mock.calls[0];
+      expect(url).toBe("/api/demo/chat");
+      expect(request.credentials).toBe("omit");
+      expect(request.headers.Authorization).toBeUndefined();
+      expect(JSON.parse(request.body)).toEqual({ query: "Why is checkout slow?", response_mode: mode });
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+        event: "result",
+        data: expect.objectContaining({ natural_response: "Check upstream latency.", response_mode: mode }),
+      }));
+    } finally {
+      env.restore();
+    }
+  },
+);

@@ -15,7 +15,7 @@
 ![SSE](https://img.shields.io/badge/Streaming-SSE-00FF88?style=for-the-badge&logo=lightning&logoColor=black)
 ![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=for-the-badge&logo=github-actions&logoColor=white)
 
-Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response. A central orchestrator coordinates twelve specialist AI agents that classify incidents, traverse a service dependency knowledge graph, scan repositories and Terraform state, analyse telemetry, identify root causes, and generate actionable remediation plans — all streamed in real time to the operator via Server-Sent Events.
+Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orchestrator coordinates twelve specialist AI agents that classify incidents, traverse a service dependency knowledge graph, scan repositories and Terraform state, analyse telemetry, identify root causes, and generate actionable remediation plans — all streamed in real time to the operator via Server-Sent Events.
 
 <img width="1918" height="921" alt="Opspilot 1" src="https://github.com/user-attachments/assets/a13e19cd-2e8f-4b64-8b00-ea41c9cd17a7" />
 
@@ -25,6 +25,9 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 
 ## Table of Contents
 
+- [Oracle Cloud deployment](deploy/oracle/README.md)
+- [Next.js chat without FastAPI](#nextjs-chat-without-fastapi)
+- [Try the hosted demo](#try-the-hosted-demo)
 - [Layout](#layout)
 - [Architecture Overview](#architecture-overview)
 - [Tech Stack](#tech-stack)
@@ -36,7 +39,7 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 - [Security Guardrails](#security-guardrails)
 - [Streaming (SSE)](#streaming-sse)
 - [Neo4j Knowledge Graph](#neo4j-knowledge-graph)
-- [Ollama Configuration](#ollama-configuration)
+- [Model Configuration](#model-configuration)
 - [Alembic Migrations](#alembic-migrations)
 - [Celery Periodic Tasks](#celery-periodic-tasks)
 - [MCP Integrations](#mcp-integrations)
@@ -46,6 +49,52 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 - [CI/CD](#cicd)
 
 ---
+
+## Next.js chat without FastAPI
+
+For the account-backed deployment with SQLite and Bonsai on one ARM VM, see the [Oracle Cloud setup](deploy/oracle/README.md).
+
+This interview deployment runs typed Quick Reply and Analysis in Next.js with Bonsai. It needs no accounts, database, or FastAPI service. Each question is independent, and the current tab forgets the chat when reloaded.
+
+Quick Reply gives a short answer. Analysis uses the same loaded model with a larger reply budget to explain likely causes, supporting evidence, and what each check would confirm. Both use one model request. The specialist-agent timeline is available in the account-backed application.
+
+In Vercel, import the repository as a Next.js project with frontend as the Root Directory. Set these project environment variables and deploy.
+
+| Variable | Value |
+| --- | --- |
+| NEXT_PUBLIC_CHAT_ONLY | true |
+| BONSAI_BASE_URL | The HTTPS origin of your llama.cpp server, optionally ending in /v1 |
+| BONSAI_MODEL | The model ID reported by that server, such as bonsai-2-4b |
+| BONSAI_API_KEY | The matching server-side API key from your model endpoint |
+
+Vercel must be able to reach the Bonsai server. Expose it through HTTPS with API-key authentication on the model server or proxy. Keep BONSAI_API_KEY private in Vercel and avoid the NEXT_PUBLIC_ prefix for it. If Bonsai runs on your Windows PC, a protected HTTPS tunnel can reach it while the PC stays on. The app does not write a transcript to disk or browser storage.
+
+For local testing, set NEXT_PUBLIC_CHAT_ONLY=true and BONSAI_BASE_URL=http://127.0.0.1:18081 in frontend/.env.local, start Bonsai, and run npm run dev from frontend. Open /chat and choose a response mode. Use /chat?example=tls for Quick Reply or /chat?example=memory for Analysis. Keep your existing FastAPI configuration for the account-backed application.
+
+## Database-free chat
+
+Use this deployment mode for an interview or a short public demo with typed questions. The backend opens no database connection, and accounts, saved chats, and document uploads are disabled. Replies are available in the current browser tab until it reloads or the chat is cleared.
+
+Set these values in backend/.env, keeping your existing Bonsai configuration and setting ALLOWED_ORIGINS to the frontend origin.
+
+    APP_ENV=production
+    STATELESS_CHAT=true
+    ALLOW_GUEST_ANALYSIS=false
+
+Start Bonsai and run the FastAPI process directly from the backend directory.
+
+    uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+An HTTPS reverse proxy or tunnel can expose FastAPI for the deployed frontend. Use its public HTTPS URL as NEXT_PUBLIC_API_URL and redeploy the frontend. Open /chat?example=tls to run the sample or type a new question. Use the existing account-backed deployment to enable persistent history and Full Analysis.
+
+## Try the hosted demo
+
+1. Open `https://YOUR_APP_DOMAIN/chat?example=tls`. Create an account or sign in. The TLS sample stays in the composer after sign-in.
+2. Select **Send**. A useful answer should identify the likely affected load balancer, suggest checking both certificates for the same hostname, and make the fix conditional.
+3. Open `https://YOUR_APP_DOMAIN/chat?example=memory` and select **Analyze**. Watch the investigation and open **View structured analysis** when it finishes.
+4. To check uploads, download the sample questions from the home page. Attach the file in Chat and select **Send** in Quick reply. Check for one answer per numbered question.
+
+The examples use fictional incidents. For cloud setup and a clean-browser verification before sharing, follow the [AWS deployment guide](deploy/aws/README.md#4-verify-the-deployment).
 
 ## Layout
 
@@ -176,7 +225,7 @@ Ops-Pilot is a production-grade, multi-agent AI system for SRE incident response
 | ---------- | ----------------------------------------------------------------------- |
 | Frontend   | Next.js 15, TypeScript, Tailwind CSS, Framer Motion, anime.js, Jest     |
 | Backend    | Python 3.11, FastAPI, LangGraph, CrewAI, LangChain                      |
-| LLM        | Self-hosted Ollama, shared by LangChain and CrewAI                      |
+| LLM        | Self-hosted Bonsai via llama.cpp or an Ollama model, shared by LangChain and CrewAI                      |
 | Graph DB   | Neo4j 5 — service dependency knowledge graph + blast-radius traversal   |
 | Relational | PostgreSQL 16 + SQLAlchemy 2 async + Alembic migrations                 |
 | Queue      | Redis 7 + Celery (periodic graph maintenance tasks)                     |
@@ -266,13 +315,19 @@ cp backend/.env.example backend/.env
 Edit `backend/.env` and set at minimum:
 
 - Set `SECRET_KEY` to the output of `openssl rand -hex 32`.
-- For the host-run API below, set `OLLAMA_BASE_URL=http://127.0.0.1:11434`, use `localhost` as the host in `NEO4J_URI` and `POSTGRES_URL`, and use `localhost` for the Redis and Celery URLs.
+- For the host-run API, use `localhost` in `NEO4J_URI`, `POSTGRES_URL`, and the Redis and Celery URLs. Choose the AI runtime under [Model Configuration](#model-configuration).
 
 ### 2. Start infrastructure
 
 ```
 cd backend
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis ollama
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait postgres neo4j redis
+```
+
+If you selected Ollama, also start it and load its model.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait ollama
 docker compose exec ollama ollama pull qwen2.5:7b
 ```
 
@@ -281,7 +336,7 @@ docker compose exec ollama ollama pull qwen2.5:7b
 ```
 uv sync
 uv run alembic upgrade head
-uv run python -m app.db.neo4j_seed  # Demo only, replaces all graph data
+uv run python -m app.db.neo4j_seed  # Demo only, requires an empty graph
 ```
 
 ### 4. Start the API server
@@ -321,7 +376,7 @@ POST   /api/v1/auth/refresh                Refresh access token
 GET    /api/v1/auth/me                     Get current user profile
 
 POST   /api/v1/incident/analyze            Full analysis (Bearer required)
-GET    /api/v1/stream/incident             SSE stream (optional Bearer)
+POST   /api/v1/stream/incident             SSE stream (Bearer required by default)
 
 POST   /api/v1/chat/                       Create chat session (Bearer)
 GET    /api/v1/chat/                       List chat sessions (Bearer)
@@ -343,8 +398,9 @@ Ops-Pilot uses a dual-token JWT strategy:
 - **Access token** — short-lived (default 30 min), signed with `SECRET_KEY` using HS256. Sent as `Authorization: Bearer <token>`.
 - **Refresh token** — long-lived (default 7 days). Used to obtain a new access token via `POST /api/v1/auth/refresh`.
 - Passwords are hashed with **bcrypt** before storage in PostgreSQL.
-- The `/api/v1/stream/incident` endpoint accepts an optional Bearer token. Unauthenticated users can still stream results, but their sessions are not persisted to a user account.
-- `get_current_user` dependency raises 401 for missing or invalid tokens. `get_optional_user` returns `None` for unauthenticated requests without raising.
+- Analysis streams use a JSON POST body for incident text and attachments, with the Bearer token in the Authorization header. Chat history is accessible only to its owner.
+- Set `APP_ENV=production` and a unique random `SECRET_KEY` of at least 32 characters for production. Local demos can opt in to anonymous, unsaved analysis with `ALLOW_GUEST_ANALYSIS=true`.
+- Configure GitHub and Terraform credentials on the server. The browser settings page reports connection configuration without receiving secrets.
 
 ---
 
@@ -364,6 +420,10 @@ Guardrail violations yield an SSE `error_event` with code `GUARDRAIL_VIOLATION` 
 ## Streaming (SSE)
 
 The `/api/v1/stream/incident` endpoint opens a Server-Sent Events connection and emits `StreamEvent` objects in real time as the orchestrator progresses through the pipeline.
+
+Both modes answer numbered questions individually. Quick mode uses a short shared deadline, and Full analysis gives unfamiliar items more time and requests supporting and missing evidence. Any question that needs a retry is marked in place. Upload at most 30 questions and 24,000 characters per turn by default. Oversized inputs are rejected with a message.
+
+Neo4j evidence is opt-in via `NEO4J_LIVE_EVIDENCE=true`. Use a read-only account against an operator-verified graph separate from demo data. Set `LIVE_EVIDENCE_USER_IDS` to the comma-separated account IDs approved to use live connectors. The app reports unavailable graph or health evidence when the corresponding source is unavailable. Service health checks require a separate monitoring source.
 
 ### Event types
 
@@ -389,7 +449,7 @@ Each event's `data` field is a JSON object that always includes:
 
 ### Frontend consumption
 
-The frontend calls `streamIncident()` in `app/lib/apis.ts`, which opens an `EventSource` and dispatches each parsed event to `recordExplainabilityEvent()`. The explainability panel in the chat UI renders each event as a clickable card showing the step name, status, and a hover preview of input/output. Clicking opens a modal with full detail.
+The frontend calls `streamIncident()` in `app/lib/apis.ts`, which reads the POST response as an SSE stream and dispatches each parsed event to `recordExplainabilityEvent()`. The explainability panel in the chat UI renders each event as a clickable card showing the step name, status, and a hover preview of input/output. Clicking opens a modal with full detail.
 
 ---
 
@@ -421,16 +481,40 @@ The `sync_web_intelligence_to_graph` Celery task (runs hourly) writes `WebKnowle
 
 ---
 
-## Ollama Configuration
+## Model Configuration
 
-The server sets the Ollama endpoint and model. The main agents and the CrewAI incident analysis use the same values. Pull the model into Ollama before starting the API. The AWS deployment installs the model automatically.
+The API and Celery workers use the same model settings for LangChain and CrewAI. The web app shows the active model and runtime under **Settings**.
+
+Chat starts in **Quick reply** mode. It uses evidence-based playbooks for recognized incidents and at most one short model call for other requests or overlapping signals. Set `LLM_QUICK_MODEL` to a smaller model ID available at the same endpoint, such as `bonsai-2-4b`. The defaults are 96 output tokens, a temperature of 0, and an 8-second inference timeout. **Full analysis** uses `LLM_MODEL` and the multi-agent pipeline. Uploads use the selected mode. In Quick reply, send a numbered question list by itself to answer the list, or type `Answer question 2` to select one.
+
+### Bonsai on Windows
+
+Run the PrismML build of `llama-server` with the Bonsai GGUF files and the backend on the same host. Using the same Bonsai 4B model for both reply modes keeps a single model resident between turns. Set these values in `backend/.env`.
 
 ```env
-OLLAMA_BASE_URL=http://127.0.0.1:11434
-LLM_MODEL=qwen2.5:7b
+LLM_PROVIDER=llama.cpp
+LLM_BASE_URL=http://127.0.0.1:18081
+LLM_MODEL=bonsai-2-4b
+LLM_QUICK_MODEL=bonsai-2-4b
+LLM_TEMPERATURE=0
+LLM_STREAMING=false
+LLM_TIMEOUT_SECONDS=22
+LLM_MAX_RETRIES=0
+LLM_MAX_TOKENS=1024
+LLM_ANALYSIS_TIMEOUT_SECONDS=75
 ```
 
-Use `http://ollama:11434` when both services run inside Compose. Select a local model with JSON schema and tool-calling support. Restart the API after changing these values.
+### Ollama
+
+Set `LLM_PROVIDER=ollama` and `LLM_MODEL` to an installed model with JSON schema and tool-calling support. Set `OLLAMA_BASE_URL=http://127.0.0.1:11434` for a host-run backend or `http://ollama:11434` for a shared Compose network. The AWS deployment pulls its configured Ollama model automatically.
+
+Restart the API and any Celery workers after updating the model settings.
+
+The 27B model remains an option on a host with sufficient memory and throughput. Set `LLM_MODEL=bonsai-2.5-27b` after making that model available at the configured endpoint. A model server that keeps one model loaded at a time has to reload models when the modes use different IDs. Full analysis returns any findings it has collected when its timer expires.
+
+## Contact form delivery
+
+Set `CONTACT_SMTP_HOST`, `CONTACT_SMTP_PORT`, `CONTACT_EMAIL_FROM`, and `CONTACT_EMAIL_TO` in `backend/.env` and restart the API. Set `CONTACT_SMTP_USERNAME` and `CONTACT_SMTP_PASSWORD` if your relay requires authentication. Use `CONTACT_SMTP_SECURITY=starttls` for a relay that upgrades to TLS, or `ssl` for a relay that starts with TLS. Keep the credentials in the backend environment. The form offers a prefilled email draft when the server cannot send directly.
 
 ---
 
@@ -515,8 +599,10 @@ Clean up Docker:
 | Variable                      | Required | Description                                          |
 | ----------------------------- | -------- | ---------------------------------------------------- |
 | `SECRET_KEY`                  | Yes      | JWT signing secret — `openssl rand -hex 32`          |
-| `OLLAMA_BASE_URL`             | No       | Ollama server URL, defaults to `http://127.0.0.1:11434` |
-| `LLM_MODEL`                   | No       | Installed Ollama model, defaults to `qwen2.5:7b`       |
+| `LLM_PROVIDER`                | No       | Model runtime, `llama.cpp` or `ollama` (default)       |
+| `LLM_BASE_URL`                | No       | Model server URL, with or without `/v1`               |
+| `OLLAMA_BASE_URL`             | No       | Fallback URL for the Ollama runtime                  |
+| `LLM_MODEL`                   | No       | Model ID served by the configured runtime            |
 | `POSTGRES_URL`                | No       | PostgreSQL async DSN                                |
 | `NEO4J_URI`                   | No       | Neo4j bolt URI (defaults to `bolt://neo4j:7687`) |
 | `NEO4J_USERNAME`              | No       | Neo4j username (default: `neo4j`)                    |

@@ -44,6 +44,7 @@ def mock_search_output():
 @pytest.fixture
 def mock_graph_output():
     return GraphAnalyzerQueryOutput(
+        evidence_source="neo4j",
         affected_services=[],
         dependency_edges=[],
         upstream_services=["api-gateway", "mobile-bff"],

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
+  BookOpen,
   CheckCircle2,
   GitBranch,
   HelpCircle,
@@ -12,6 +13,7 @@ import {
   User,
   Workflow,
 } from "lucide-react";
+import { isChatOnlyEnabled } from "../lib/chat-only";
 import NavBar from "../components/NavBar";
 import PageFooter from "../components/PageFooter";
 
@@ -20,6 +22,16 @@ const sections = [
     title: "Start an incident",
     icon: Terminal,
     text: "Open Chat, paste the incident symptoms, include affected services, timestamps, deployment IDs, and any useful log fragments.",
+  },
+  {
+    title: "Choose a reply mode",
+    icon: Terminal,
+    text: "Use Quick reply for a brief hypothesis, checks, and mitigation. Choose Full analysis to see agent activity and review a detailed response.",
+  },
+  {
+    title: "Upload a question list",
+    icon: BookOpen,
+    text: "Attach a numbered question list in Quick reply and click Send. Type “Answer question 2” if you only want that question.",
   },
   {
     title: "Understand orchestration",
@@ -40,13 +52,38 @@ const sections = [
 
 const checklist = [
   "Backend API is reachable through the configured app URL.",
-  "The server administrator has installed the Ollama model shown in Settings.",
+  "The model server shown in Settings is running.",
   "GitHub repository is configured for Repo Scanner.",
   "Incident text includes service names and approximate time window.",
   "Operators validate remediation before running production changes.",
 ];
 
+const standaloneSections = [
+  sections[0],
+  {
+    ...sections[1],
+    text: "Choose Quick reply for a brief hypothesis, checks, and mitigation. Use Analysis to compare explanations and identify what evidence is missing.",
+  },
+  {
+    title: "Try a sample",
+    icon: BookOpen,
+    text: "Open the TLS or memory-limit example from the homepage. Sign in to load the incident in the chat composer.",
+  },
+  {
+    title: "Upload a question list",
+    icon: BookOpen,
+    text: "Use the paperclip to attach a numbered .txt or .md file. Send it to answer all questions, or type “Answer question 2” for one item.",
+  },
+  {
+    title: "Check the response",
+    icon: Workflow,
+    text: "Start with the read-only checks. Compare their results with the hypothesis before deciding on a change.",
+  },
+];
+
 export default function HelpPage() {
+  const standalone = isChatOnlyEnabled();
+  const checks = standalone ? checklist.slice(3) : checklist;
   return (
     <div className="min-h-screen bg-void grid-bg text-chrome">
       <NavBar variant="inner" />
@@ -63,13 +100,14 @@ export default function HelpPage() {
           </div>
           <h1 className="font-display text-4xl font-bold mb-4">Help Center</h1>
           <p className="text-chrome-dim font-mono text-sm max-w-2xl leading-relaxed">
-            Use this page as the quick guide for running incidents through
-            Ops-Pilot and understanding what each agent contributes.
+            {standalone
+              ? "Learn how to describe an incident, select a mode, and verify the response."
+              : "Use this page as the quick guide for running incidents through Ops-Pilot and understanding what each agent contributes."}
           </p>
         </motion.div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-12">
-          {sections.map((section, index) => (
+          {(standalone ? standaloneSections : sections).map((section, index) => (
             <motion.section
               key={section.title}
               initial={{ opacity: 0, y: 18 }}
@@ -94,7 +132,7 @@ export default function HelpPage() {
             <h2 className="font-display font-semibold">Pre-flight checklist</h2>
           </div>
           <div className="space-y-3">
-            {checklist.map((item) => (
+            {checks.map((item) => (
               <div key={item} className="flex items-start gap-3">
                 <CheckCircle2
                   size={15}

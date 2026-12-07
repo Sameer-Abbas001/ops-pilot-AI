@@ -10,14 +10,13 @@ import {
   useRef,
   useState,
 } from "react";
-import Link from "next/link";
 import ReactDOM from "react-dom";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import {
   Activity,
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Bot,
   Brain,
@@ -39,9 +38,37 @@ import {
   Wrench,
   Workflow,
   X,
-  Zap,
 } from "lucide-react";
-import { streamIncident, uploadDocuments, type WebCitation } from "../lib/apis";
+import NavBar from "../components/NavBar";
+import ChatAccountForm, { ChatSignOutButton } from "../components/ChatAccountForm";
+import { useRuntimeSettings } from "../components/RuntimeSettingsProvider";
+import "./workspace.css";
+import {
+  ApiException,
+  askDemoQuestion,
+  deleteChat,
+  getAccessToken,
+  getChatMessages,
+  listChats,
+  streamIncident,
+  uploadDocuments,
+  type ChatResponseMode,
+  type WebCitation,
+} from "../lib/apis";
+import { exampleHref, incidentExamples, readExample, type IncidentExampleId } from "../lib/examples";
+import {
+  maxListBytes,
+  parseQuestionList,
+  selectUploadedQuestions,
+  type UploadedQuestion,
+} from "../lib/question-list";
+
+const PENDING_QUICK_REPLY = "Preparing a quick reply…";
+const PENDING_ANALYSIS_REPLY = "Analyzing the question…";
+
+function isPendingAssistant(content: string) {
+  return content === PENDING_QUICK_REPLY || content === PENDING_ANALYSIS_REPLY || content.startsWith("Running orchestration");
+}
 
 type Message = {
   role: "user" | "assistant";
@@ -66,6 +93,11 @@ type Attachment = {
   characters: number;
 };
 
+type QuestionList = {
+  filename: string;
+  questions: UploadedQuestion[];
+};
+
 type ExplainabilityEvent = {
   id: string;
   agent: string;
@@ -77,8 +109,6 @@ type ExplainabilityEvent = {
   outputHint: string | null;
   errorInfo: string | null;
 };
-
-const STORAGE_KEY = "ops_pilot_chat_sessions_v4";
 
 const requiredAgentKeys = new Set([
   "orchestrator",
@@ -204,7 +234,7 @@ const defaultEnabledAgentKeys = agentTimeline
     (agent) =>
       !documentOnlyAgentKeys.has(agent.key) &&
       (agent.required ||
-        !["repo_scout", "terraform_scout"].includes(agent.key)),
+        !["repo_scout", "terraform_scout", "web_searcher", "crew"].includes(agent.key)),
   )
   .map((agent) => agent.key);
 
@@ -213,6 +243,14 @@ const starterPrompts = [
   "Payment service is timing out and Redis CPU is above 90%.",
   "Inventory writes are failing after the latest release. Find likely blast radius.",
 ];
+
+
+const workspacePanels = [
+  { id: "chat", label: "Chat", icon: Terminal },
+  { id: "history", label: "History", icon: History },
+  { id: "agents", label: "Agents", icon: Workflow },
+  { id: "activity", label: "Activity", icon: Activity },
+] as const;
 
 function newSession(): ChatSessionLocal {
   return {
@@ -224,27 +262,27 @@ function newSession(): ChatSessionLocal {
       {
         role: "assistant",
         content:
-          "Paste an incident summary or attach a PDF, DOCX, PPTX, XLS, XLSX, HTML, Markdown, CSV, or TXT file.",
+          "Describe what changed, when the problem started, and which service is affected.",
       },
     ],
     explainabilityEvents: [],
   };
 }
 
-function loadSessions(): ChatSessionLocal[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]");
-    if (!Array.isArray(parsed) || parsed.length === 0) return [newSession()];
-    return parsed.map((s: ChatSessionLocal) => ({
-      ...s,
-      explainabilityEvents: Array.isArray(s.explainabilityEvents)
-        ? s.explainabilityEvents
-        : [],
-    }));
-  } catch {
-    return [newSession()];
+function restoreMessage(message: { role: string; content: string }): Message {
+  if (message.role === "user") {
+    const [query, attachment] = message.content.split("\n\n=== Uploaded Document Context ===\n", 2);
+    return { role: "user", content: query || (attachment ? "Uploaded document" : message.content) };
   }
+  try {
+    const result = JSON.parse(message.content);
+    if (typeof result.natural_response === "string" && result.natural_response.trim()) {
+      return { role: "assistant", content: result.natural_response };
+    }
+  } catch {
+    // Legacy plain-text replies can be shown directly.
+  }
+  return { role: "assistant", content: message.content };
 }
 
 function isSuccessStatus(status?: string) {
@@ -518,7 +556,7 @@ function HistoryPanel({
   }, [checkOverflow, sessions.length]);
 
   return (
-    <aside className="bg-surface-1 border border-border-1 rounded-xl p-4 h-[calc(100vh-6.5rem)] flex flex-col overflow-hidden">
+    <aside className="bg-surface-1 border border-border-1 rounded-xl p-4 h-full min-h-0 flex flex-col overflow-hidden">
       <div className="flex items-center justify-between mb-4 shrink-0">
         <div className="flex items-center gap-2">
           <History size={16} className="text-plasma" />
@@ -545,6 +583,9 @@ function HistoryPanel({
           />
           <button
             onClick={onCreate}
+            type="button"
+            aria-label="New chat"
+            title="New chat"
             className="p-1.5 rounded border border-border-1 hover:border-plasma text-chrome-dim hover:text-plasma"
           >
             <Plus size={14} />
@@ -998,9 +1039,24 @@ export default function ChatPage() {
   const [sessions, setSessions] = useState<ChatSessionLocal[]>([]);
   const [activeId, setActiveId] = useState("");
   const [input, setInput] = useState("");
+  const [exampleId, setExampleId] = useState<IncidentExampleId | null>(null);
+  const runtime = useRuntimeSettings();
+  const stateless = runtime?.stateless_chat === true;
+  const standaloneAnalysis = runtime?.stateless_analysis_enabled === true;
+  const canChooseMode = !stateless || standaloneAnalysis;
+  const chatAuth = runtime?.chat_auth_required === true;
+  const sampleSignInRequired = exampleId !== null
+    && runtime?.guest_analysis_enabled !== true && !runtime?.chat_account && !getAccessToken();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [questionList, setQuestionList] = useState<QuestionList | null>(null);
+  const [uploadError, setUploadError] = useState("");
+  const [batchProgress, setBatchProgress] = useState("");
+  const displayedAttachments = questionList ? [questionList] : attachments;
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
+  const [responseMode, setResponseMode] = useState<ChatResponseMode>("quick");
+  const selectedMode = canChooseMode ? responseMode : "quick";
+  const [workspacePanel, setWorkspacePanel] = useState<(typeof workspacePanels)[number]["id"]>("chat");
   const [enabledAgentKeys, setEnabledAgentKeys] = useState<string[]>(
     defaultEnabledAgentKeys,
   );
@@ -1044,16 +1100,43 @@ export default function ChatPage() {
   ] = useState(false);
 
   useEffect(() => {
-    const loaded = loadSessions();
-    setSessions(loaded);
-    setActiveId(loaded[0].id);
+    const initial = newSession();
+    setSessions([initial]);
+    setActiveId(initial.id);
+    const params = new URLSearchParams(window.location.search);
+    const example = readExample(window.location.search);
+    if (example) {
+      setExampleId(example);
+      setInput(incidentExamples[example].prompt);
+    }
+    const mode = params.get("mode");
+    if (mode === "quick" || mode === "analysis") setResponseMode(mode);
+    else if (example) setResponseMode(incidentExamples[example].mode);
   }, []);
 
   useEffect(() => {
-    if (sessions.length) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+    if (runtime === undefined || stateless) return;
+    let active = true;
+    const token = getAccessToken();
+    if (token) {
+      void listChats().then((saved) => {
+        if (!active || getAccessToken() !== token) return;
+        setSessions((current) => [
+          ...current,
+          ...saved.filter((chat) => !current.some((item) => item.backendSessionId === chat.id))
+            .map((chat) => ({
+              id: chat.id,
+              title: chat.title || "Saved incident",
+              createdAt: chat.created_at,
+              backendSessionId: chat.id,
+              messages: [],
+              explainabilityEvents: [],
+            })),
+        ]);
+      }).catch(() => {});
     }
-  }, [sessions]);
+    return () => { active = false; };
+  }, [runtime, stateless]);
 
   useEffect(() => {
     return () => stopStreamRef.current?.();
@@ -1143,20 +1226,57 @@ export default function ChatPage() {
   }
 
   function createNewChat() {
+    if (running) return;
+    setExampleId(null);
     const session = newSession();
-    setSessions((prev) => [session, ...prev]);
+    setSessions((prev) => stateless ? [session] : [session, ...prev]);
     setActiveId(session.id);
     setInput("");
     setAttachments([]);
+    setQuestionList(null);
+    setUploadError("");
     setActiveAgentKeys(["orchestrator"]);
   }
 
-  function deleteSession(id: string) {
-    setSessions((prev) => {
-      const next = prev.filter((session) => session.id !== id);
-      if (activeId === id) setActiveId(next[0]?.id ?? "");
-      return next.length ? next : [newSession()];
-    });
+  async function selectSession(id: string) {
+    if (running) return;
+    setExampleId(null);
+    setActiveId(id);
+    setWorkspacePanel("chat");
+    setInput("");
+    setAttachments([]);
+    const session = sessions.find((item) => item.id === id);
+    const token = getAccessToken();
+    if (!session?.backendSessionId || session.messages.length || !token) return;
+    try {
+      const saved = await getChatMessages(session.backendSessionId);
+      if (getAccessToken() !== token) return;
+      setSessions((current) => current.map((item) => (
+        item.id === id && !item.messages.length ? { ...item, messages: saved.map(restoreMessage) } : item
+      )));
+    } catch (error) {
+      if (getAccessToken() !== token) return;
+      const detail = error instanceof Error ? error.message : "Could not load this chat.";
+      setSessions((current) => current.map((item) => (
+        item.id === id && !item.messages.length
+          ? { ...item, messages: [{ role: "assistant", content: detail }] }
+          : item
+      )));
+    }
+  }
+
+  async function deleteSession(id: string) {
+    if (running) return;
+    const session = sessions.find((item) => item.id === id);
+    try {
+      if (session?.backendSessionId) await deleteChat(session.backendSessionId);
+      const remaining = sessions.filter((item) => item.id !== id);
+      if (!remaining.length) remaining.push(newSession());
+      setSessions(remaining);
+      if (activeId === id) void selectSession(remaining[0].id);
+    } catch (error) {
+      appendAssistant(error instanceof Error ? error.message : "Could not delete this chat.");
+    }
   }
 
   async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
@@ -1164,11 +1284,31 @@ export default function ChatPage() {
     if (!files.length) return;
 
     setUploading(true);
-    setActiveAgentKeys((prev) =>
-      Array.from(new Set([...prev, "document_processor"])),
-    );
+    setUploadError("");
 
     try {
+      if (stateless) {
+        const file = files[0];
+        if (!/\.(?:txt|md|markdown)$/i.test(file.name)) {
+          throw new Error("Choose a .txt or .md question list.");
+        }
+        if (file.size > maxListBytes) throw new Error("Choose a file under 128 KB.");
+        let contents: string;
+        try {
+          contents = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+        } catch {
+          throw new Error("Save the list as UTF-8 text and attach it again.");
+        }
+        const questions = parseQuestionList(contents);
+        setQuestionList({ filename: file.name, questions });
+        if (exampleId && input === incidentExamples[exampleId].prompt) setInput("");
+        setExampleId(null);
+        return;
+      }
+
+      setActiveAgentKeys((prev) =>
+        Array.from(new Set([...prev, "document_processor"])),
+      );
       const result = await uploadDocuments(files);
       setAttachments((prev) => [
         ...prev,
@@ -1186,6 +1326,10 @@ export default function ChatPage() {
     } catch (error) {
       const detail =
         error instanceof Error ? error.message : "Document upload failed.";
+      if (stateless) {
+        setUploadError(detail);
+        return;
+      }
       updateActiveSession((session) => ({
         ...session,
         messages: [
@@ -1205,6 +1349,7 @@ export default function ChatPage() {
       naturalResponse?: string;
       isIncidentRelevant?: boolean;
       citations?: WebCitation[];
+      replaceLast?: boolean;
     },
   ) {
     updateActiveSession((session) => {
@@ -1221,7 +1366,7 @@ export default function ChatPage() {
 
       if (
         last?.role === "assistant" &&
-        last.content.startsWith("Running orchestration")
+        (extra?.replaceLast || isPendingAssistant(last.content))
       ) {
         copy[copy.length - 1] = updated;
       } else {
@@ -1230,6 +1375,43 @@ export default function ChatPage() {
 
       return { ...session, messages: copy };
     });
+  }
+
+  async function answerQuestionList(questions: UploadedQuestion[], mode: ChatResponseMode) {
+    const controller = new AbortController();
+    stopStreamRef.current = () => controller.abort();
+    const answers: string[] = [];
+
+    try {
+      for (const [index, question] of questions.entries()) {
+        setBatchProgress(`Answering ${index + 1} of ${questions.length}`);
+        let answer: string;
+        let stop = false;
+        try {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(75_000)]);
+          answer = await askDemoQuestion(question.text, mode, chatAuth, signal);
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          const detail = error instanceof ApiException ? error.message : "The question could not be answered. Try it again on its own.";
+          answer = "**Could not answer.** " + detail;
+          stop = error instanceof ApiException && [401, 429, 503].includes(error.status);
+        }
+
+        if (controller.signal.aborted) return;
+        answers.push(`## Question ${question.number}\n\n${answer}`);
+        if (stop && index + 1 < questions.length) {
+          answers.push("_The remaining questions were skipped. Upload the list again to retry._");
+        }
+        appendAssistant(answers.join("\n\n"), { replaceLast: true });
+        if (stop) break;
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        stopStreamRef.current = null;
+        setBatchProgress("");
+        setRunning(false);
+      }
+    }
   }
 
   function recordExplainabilityEvent(event: {
@@ -1349,6 +1531,14 @@ export default function ChatPage() {
     const rollback = Array.isArray(data.rollback_steps)
       ? data.rollback_steps
       : [];
+    const mitigation = Array.isArray(data.mitigation_steps)
+      ? data.mitigation_steps
+      : [];
+    const rollbackCondition = typeof data.rollback_condition === "string"
+      ? data.rollback_condition
+      : "";
+    const graph = data.graph_context as { evidence_source?: string; graph_summary?: string } | undefined;
+    const graphNote = graph?.evidence_source === "unavailable" ? graph.graph_summary : undefined;
     const completed = Array.isArray(data.completed_steps)
       ? data.completed_steps
       : [];
@@ -1356,22 +1546,23 @@ export default function ChatPage() {
     return [
       `Service: ${data.service ?? "unknown"}`,
       `Severity: ${data.severity ?? "unknown"}`,
-      `Root cause: ${data.root_cause ?? "No root cause returned"}`,
+      `Leading hypothesis: ${data.root_cause ?? "Insufficient evidence"}`,
       "",
-      "Remediation:",
+      "Checks and next steps:",
       remediation.length
         ? remediation
             .map((item, index) => `${index + 1}. ${String(item)}`)
             .join("\n")
         : "No remediation steps returned.",
+      ...(mitigation.length
+        ? ["", "Mitigation:", ...mitigation.map((item) => `- ${String(item)}`)]
+        : []),
+      ...(rollbackCondition ? ["", `Rollback condition: ${rollbackCondition}`] : []),
+      ...(rollback.length
+        ? ["", "Rollback steps:", ...rollback.map((item, index) => `${index + 1}. ${String(item)}`)]
+        : []),
       "",
-      "Rollback:",
-      rollback.length
-        ? rollback
-            .map((item, index) => `${index + 1}. ${String(item)}`)
-            .join("\n")
-        : "No rollback steps returned.",
-      "",
+      ...(graphNote ? [graphNote, ""] : []),
       `Completed steps: ${completed.join(", ")}`,
     ].join("\n");
   }
@@ -1380,7 +1571,26 @@ export default function ChatPage() {
     event?.preventDefault();
 
     const text = (prompt ?? input).trim();
-    if ((!text && !attachments.length) || running) return;
+    if (runtime === undefined || (chatAuth && !runtime?.chat_account)
+      || (!text && !attachments.length && !questionList) || running || uploading) return;
+    if (exampleId && sampleSignInRequired && !getAccessToken()) {
+      window.location.assign(exampleHref("/login", exampleId));
+      return;
+    }
+    let batch: UploadedQuestion[] = [];
+    if (questionList) {
+      try {
+        batch = selectUploadedQuestions(questionList.questions, text);
+      } catch (error) {
+        setUploadError(error instanceof Error ? error.message : "Select a question to answer.");
+        return;
+      }
+    }
+
+    const turnMode = selectedMode;
+    const analysisPending = standaloneAnalysis ? PENDING_ANALYSIS_REPLY : "Running orchestration...";
+    setExampleId(null);
+    setWorkspacePanel("chat");
 
     const documentContext = attachments
       .map(
@@ -1389,37 +1599,42 @@ export default function ChatPage() {
       .join("\n\n---\n\n");
 
     const title =
-      text.slice(0, 48) || attachments[0]?.filename || "Document analysis";
+      questionList?.filename || text.slice(0, 48) || attachments[0]?.filename || "Document analysis";
 
-    const sessionUUID = activeSession.backendSessionId ?? activeSession.id;
+    const authenticated = !stateless && Boolean(getAccessToken());
+    const sessionUUID = authenticated ? activeSession.backendSessionId : null;
 
     updateActiveSession((session) => ({
       ...session,
       title: session.title === "New incident" ? title : session.title,
-      backendSessionId: session.backendSessionId ?? session.id,
       messages: [
         ...session.messages,
         {
           role: "user",
           content:
-            text || `Analyze ${attachments.length} uploaded document(s).`,
+            questionList
+              ? `Uploaded ${questionList.filename}${text ? "\n" + text : ""}`
+              : text || `Uploaded ${attachments.map((file) => file.filename).join(", ")}`,
         },
         {
           role: "assistant",
           content:
-            "Running orchestration...\n\nDocument context, text message, and agent steps are being processed as one chat turn.",
+            turnMode === "quick" ? PENDING_QUICK_REPLY : analysisPending,
         },
       ],
     }));
 
     setInput("");
     setAttachments([]);
+    setQuestionList(null);
+    setUploadError("");
     setRunning(true);
     setExplainabilityEvents([]);
-    setActiveAgentKeys([
-      "orchestrator",
-      ...(documentContext ? ["document_processor"] : []),
-    ]);
+    setActiveAgentKeys(
+      turnMode === "quick"
+        ? []
+        : ["orchestrator", ...(documentContext ? ["document_processor"] : [])],
+    );
 
     if (!documentContext) {
       setEnabledAgentKeys((prev) =>
@@ -1428,8 +1643,12 @@ export default function ChatPage() {
     }
 
     stopStreamRef.current?.();
+    if (batch.length) {
+      void answerQuestionList(batch, turnMode);
+      return;
+    }
     stopStreamRef.current = streamIncident(
-      text || "Analyze uploaded document context.",
+      text,
       sessionUUID,
       documentContext,
       enabledAgentKeys,
@@ -1455,7 +1674,7 @@ export default function ChatPage() {
         }
 
         if (
-          event.event === "session" &&
+          authenticated && event.event === "session" &&
           event.data &&
           typeof event.data === "object"
         ) {
@@ -1474,7 +1693,8 @@ export default function ChatPage() {
           typeof event.data === "object"
         ) {
           const data = event.data as Record<string, unknown>;
-          const isIncidentRelevant = data.is_incident_relevant !== false;
+          const isIncidentRelevant =
+            data.response_mode !== "quick" && data.is_incident_relevant !== false;
           const naturalResponse =
             typeof data.natural_response === "string"
               ? data.natural_response
@@ -1498,7 +1718,7 @@ export default function ChatPage() {
         }
       },
       (sessionId) => {
-        if (sessionId) {
+        if (authenticated && sessionId) {
           updateActiveSession((session) => ({
             ...session,
             backendSessionId: sessionId,
@@ -1507,10 +1727,13 @@ export default function ChatPage() {
         setRunning(false);
       },
       (error) => {
-        appendAssistant(`Orchestration error: ${error.message}`);
+        appendAssistant(error.message);
         setRunning(false);
       },
       attachments.map((a) => a.filename),
+      turnMode,
+      !stateless,
+      chatAuth,
     );
   }
 
@@ -1521,10 +1744,21 @@ export default function ChatPage() {
     }
   }
 
+  if (chatAuth && !runtime?.chat_account) {
+    return (
+      <div className="incident-workspace min-h-screen text-chrome">
+        <NavBar variant="workspace" />
+        <main className="workspace-shell">
+          <ChatAccountForm registrationEnabled={runtime?.chat_registration_enabled === true} />
+        </main>
+      </div>
+    );
+  }
+
   if (!activeSession) return null;
 
   return (
-    <div className="min-h-screen bg-void grid-bg text-chrome">
+    <div className="incident-workspace min-h-screen bg-void text-chrome">
       {/* Explainability detail modal */}
       {selectedEvent && (
         <ExplainabilityModal
@@ -1533,33 +1767,29 @@ export default function ChatPage() {
         />
       )}
 
-      <nav className="border-b border-border-1 bg-void/80 backdrop-blur-md">
-        <div className="max-w-[1880px] mx-auto px-6 h-14 flex items-center justify-between">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-chrome hover:text-plasma transition-colors"
-          >
-            <ArrowLeft size={16} />
-            <Zap size={16} className="text-plasma" />
-            <span className="font-display font-semibold text-sm">
-              ops<span className="text-plasma">-pilot</span>
-            </span>
-          </Link>
-        </div>
-      </nav>
+      <NavBar variant="workspace" />
 
-      <main className="max-w-[1880px] mx-auto px-6 py-6 grid grid-cols-1 xl:grid-cols-[220px_240px_minmax(0,1fr)] 2xl:grid-cols-[220px_240px_minmax(0,1fr)_300px] gap-5">
-        {/* History sidebar */}
-        <HistoryPanel
-          sessions={sessions}
-          activeId={activeId}
-          onSelect={setActiveId}
-          onCreate={createNewChat}
-          onDelete={deleteSession}
-        />
+      <main className="workspace-shell">
+        {!stateless && <div className="workspace-switch" role="group" aria-label="Workspace panels">
+          {workspacePanels.map(({ id, label, icon: Icon }) => (
+            <button key={id} type="button" aria-pressed={workspacePanel === id} onClick={() => setWorkspacePanel(id)}>
+              <Icon size={16} /> {label}
+            </button>
+          ))}
+        </div>}
+        <div className="workspace-panes" data-active={stateless ? "chat" : workspacePanel} data-stateless={stateless}>
+        <div className="workspace-pane workspace-history">
+          <HistoryPanel
+            sessions={sessions}
+            activeId={activeId}
+            onSelect={selectSession}
+            onCreate={() => { createNewChat(); setWorkspacePanel("chat"); }}
+            onDelete={deleteSession}
+          />
+        </div>
 
         {/* Agents + Starters */}
-        <aside className="space-y-4 h-[calc(100vh-6.5rem)] overflow-y-auto">
+        <aside className="workspace-pane workspace-agents space-y-4 overflow-y-auto">
           <section className="bg-surface-1 border border-border-1 rounded-xl p-4">
             <div className="flex items-center gap-2 mb-4">
               <Workflow size={16} className="text-ice" />
@@ -1614,6 +1844,8 @@ export default function ChatPage() {
                             : "border-border-2 bg-surface-2"
                         }`}
                         title={enabled ? "Enabled" : "Disabled"}
+                        aria-label={agent.name}
+                        aria-pressed={enabled}
                       >
                         <span
                           className={`block w-3 h-3 rounded-full bg-current transition-transform ${
@@ -1677,18 +1909,53 @@ export default function ChatPage() {
         </aside>
 
         {/* Chat panel */}
-        <section className="bg-surface-1 border border-border-1 rounded-xl h-[calc(100vh-6.5rem)] flex flex-col overflow-hidden">
-          <div className="border-b border-border-1 p-5 flex items-center justify-between">
+        <section className="workspace-pane workspace-chat bg-surface-1 border border-border-1 rounded-xl flex flex-col overflow-hidden">
+          <div className="workspace-chat-header border-b border-border-1 flex items-center justify-between gap-3">
             <div>
               <h1 className="font-display font-bold text-xl">
-                Incident Analysis
+                Incident Chat
               </h1>
               <p className="text-xs text-chrome-dim font-mono mt-1">
-                Enter sends. Shift+Enter adds a new line.
+                {stateless ? "Questions and replies are cleared on reload." : attachments.length
+                  ? "Ask about the file or enter a question number."
+                  : "Enter sends. Shift+Enter adds a new line."}
               </p>
             </div>
-            <FileText size={18} className="text-plasma" />
+            <div className="flex flex-wrap justify-end gap-2">
+              {chatAuth && <ChatSignOutButton />}
+              {stateless && (
+                <button type="button" onClick={createNewChat} disabled={running}
+                  className="rounded border border-border-1 px-2 py-2 text-xs text-chrome">
+                  Clear chat
+                </button>
+              )}
+              {canChooseMode && <select
+                aria-label="Response mode"
+                value={selectedMode}
+                disabled={running}
+                onChange={(event) => setResponseMode(event.target.value as ChatResponseMode)}
+                className="rounded border border-border-1 bg-surface-2 px-2 py-2 text-xs text-chrome"
+              >
+                <option value="quick">Quick reply</option>
+                <option value="analysis">{standaloneAnalysis ? "Analysis" : "Full analysis"}</option>
+              </select>}
+            </div>
           </div>
+
+          {exampleId && (
+            <section aria-label="Sample incident" className="border-b border-border-1 bg-surface-2 px-4 py-3">
+              <p className="text-sm font-semibold">{incidentExamples[exampleId].title}</p>
+              {sampleSignInRequired ? (
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-chrome-dim">
+                  <span>Sign in to run the prefilled question.</span>
+                  <Link href={exampleHref("/login", exampleId)} className="text-plasma underline">Sign in</Link>
+                  <Link href={exampleHref("/register", exampleId)} className="text-plasma underline">Create an account</Link>
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-chrome-dim">This sample uses fictional data. Send the prefilled question or edit it first.</p>
+              )}
+            </section>
+          )}
 
           <div className="relative flex-1 min-h-0">
             <ScrollControls
@@ -1712,7 +1979,7 @@ export default function ChatPage() {
             <div
               ref={messagesScrollRef}
               onScroll={updateChatScrollControls}
-              className="h-full overflow-y-auto p-5 space-y-4"
+              className="workspace-messages h-full overflow-y-auto space-y-4"
             >
               <div ref={chatTopRef} />
               {messages.map((message, index) => (
@@ -1727,7 +1994,7 @@ export default function ChatPage() {
                   }
                 >
                   {message.role === "user" ? (
-                    <div className="max-w-[82%] rounded-xl bg-plasma text-void p-4 text-sm font-mono whitespace-pre-wrap">
+                    <div className="max-w-[90%] break-words rounded-xl bg-plasma text-void p-4 text-sm whitespace-pre-wrap">
                       {message.content}
                     </div>
                   ) : (
@@ -1739,39 +2006,53 @@ export default function ChatPage() {
             </div>
           </div>
 
-          {attachments.length > 0 && (
+          {displayedAttachments.length > 0 && (
             <div className="border-t border-border-1 px-4 py-3 flex flex-wrap gap-2">
-              {attachments.map((file) => (
+              {displayedAttachments.map((file, index) => (
                 <span
-                  key={file.filename}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded border border-border-1 text-xs font-mono text-chrome-dim"
+                  key={file.filename + index}
+                  className="inline-flex max-w-full items-center gap-2 px-3 py-1.5 rounded border border-border-1 text-xs font-mono text-chrome-dim"
                 >
                   <FileText size={12} className="text-plasma" />
-                  {file.filename}
-                  <span className="opacity-60">{file.characters} chars</span>
+                  <span className="truncate">{file.filename}</span>
+                  {questionList && <span className="shrink-0">({questionList.questions.length})</span>}
+                  <button type="button" aria-label={"Remove " + file.filename} onClick={() => {
+                    if (questionList) {
+                      setQuestionList(null);
+                      setUploadError("");
+                    } else {
+                      setAttachments((prev) => prev.filter((_, item) => item !== index));
+                    }
+                  }}>
+                    <X size={14} />
+                  </button>
                 </span>
               ))}
             </div>
           )}
 
+          {uploadError && <p role="alert" className="px-4 pb-2 text-sm text-ember">{uploadError}</p>}
+          {batchProgress && <p role="status" className="px-4 pb-2 text-xs text-chrome-dim">{batchProgress}</p>}
+
           <form
             onSubmit={submitIncident}
-            className="border-t border-border-1 p-4 flex gap-3"
+            className="workspace-composer border-t border-border-1 flex"
           >
             <input
               ref={fileRef}
               type="file"
-              multiple
-              accept=".pdf,.docx,.pptx,.xls,.xlsx,.html,.htm,.md,.markdown,.txt,.csv"
+              multiple={!stateless}
+              accept={stateless ? ".txt,.md,.markdown" : ".pdf,.docx,.pptx,.xls,.xlsx,.html,.htm,.md,.markdown,.txt,.csv"}
               onChange={handleFiles}
               className="hidden"
             />
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              disabled={uploading || running}
+              disabled={uploading || running || sampleSignInRequired}
               className="self-end h-[52px] px-4 rounded-lg border border-border-2 text-chrome-dim hover:border-plasma hover:text-plasma transition-colors disabled:opacity-50"
-              title="Upload documents"
+              title={stateless ? "Upload a question list (.txt or .md)" : "Upload documents"}
+              aria-label={stateless ? "Upload question list" : "Upload documents"}
             >
               <Paperclip size={17} />
             </button>
@@ -1779,8 +2060,9 @@ export default function ChatPage() {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Paste incident details, or upload documents to send with this turn..."
-              className="flex-1 min-h-[52px] max-h-36 resize-y bg-surface-2 border border-border-1 rounded-lg px-4 py-3 text-sm font-mono text-chrome placeholder:text-chrome-dim/60 focus:outline-none focus:border-plasma"
+              aria-label="Incident description"
+              placeholder={questionList ? "Send all questions, or type “Answer question 2”…" : "Describe an incident or ask a question…"}
+              className="flex-1 min-w-0 min-h-[52px] max-h-36 resize-y bg-surface-2 border border-border-1 rounded-lg px-3 py-3 text-sm text-chrome placeholder:text-chrome-dim focus:outline-none focus:border-plasma"
             />
             {running ? (
               <button
@@ -1788,17 +2070,17 @@ export default function ChatPage() {
                 onClick={() => {
                   stopStreamRef.current?.();
                   stopStreamRef.current = null;
+                  setBatchProgress("");
                   setRunning(false);
                   updateActiveSession((session) => {
                     const copy = [...session.messages];
                     const last = copy[copy.length - 1];
-                    if (
-                      last?.role === "assistant" &&
-                      last.content.startsWith("Running orchestration")
-                    ) {
+                    if (last?.role === "assistant" && (batchProgress || isPendingAssistant(last.content))) {
                       copy[copy.length - 1] = {
                         ...last,
-                        content: "⚠ Analysis cancelled.",
+                        content: batchProgress
+                          ? (isPendingAssistant(last.content) ? "" : last.content + "\n\n") + "_Question list cancelled._"
+                          : "⚠ Analysis cancelled.",
                       };
                     }
                     return { ...session, messages: copy };
@@ -1812,18 +2094,18 @@ export default function ChatPage() {
             ) : (
               <button
                 type="submit"
-                disabled={uploading}
+                disabled={uploading || runtime === undefined}
                 className="self-end h-[52px] px-5 rounded-lg bg-plasma text-void font-display font-bold hover:bg-plasma-dim transition-colors flex items-center gap-2 disabled:opacity-60"
               >
                 <Send size={16} />
-                {uploading ? "Uploading" : "Analyze"}
+                {uploading ? "Uploading" : sampleSignInRequired ? "Sign in to run" : selectedMode === "quick" ? "Send" : "Analyze"}
               </button>
             )}
           </form>
         </section>
 
         {/* Explainability panel */}
-        <aside className="hidden 2xl:flex bg-surface-1 border border-border-1 rounded-xl h-[calc(100vh-6.5rem)] flex-col overflow-hidden">
+        <aside className="workspace-pane workspace-activity flex bg-surface-1 border border-border-1 rounded-xl flex-col overflow-hidden">
           <div className="border-b border-border-1 p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1881,6 +2163,7 @@ export default function ChatPage() {
             <div ref={explainabilityBottomRef} />
           </div>
         </aside>
+        </div>
       </main>
     </div>
   );

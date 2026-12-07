@@ -25,7 +25,8 @@ x-backend: &backend
     SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .aws.env}
     APP_SECRETS_KEY: ${APP_SECRETS_KEY:?Set APP_SECRETS_KEY in .aws.env}
     ALLOWED_ORIGINS: https://${APP_DOMAIN:?Set APP_DOMAIN in .aws.env}
-    ENABLE_RUNTIME_INTEGRATION_SETTINGS: "false"
+    APP_ENV: production
+    ALLOW_GUEST_ANALYSIS: "false"
     LOG_TO_FILE: "false"
     OTEL_SDK_DISABLED: "true"
     GITHUB_OAUTH_CLIENT_ID: ${GITHUB_OAUTH_CLIENT_ID:-}

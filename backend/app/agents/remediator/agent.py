@@ -12,6 +12,7 @@ class RemediatorAgent(BaseAgent):
         self._log(f"Remediating {inp.service} cause={inp.primary_cause[:50]}")
         user_msg = format_prompt(
             self._prompts["user_template"],
+            request=inp.request,
             service=inp.service,
             severity=inp.severity,
             primary_cause=inp.primary_cause,

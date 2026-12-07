@@ -58,19 +58,27 @@ describe("setTokens", () => {
     );
   });
 
-  it("sets secure flag only in production", () => {
+  it.each([
+    ["production", true],
+    ["development", false],
+  ])("sets the secure flag in %s to %s", (environment, secure) => {
     const original = process.env.NODE_ENV;
-    Object.defineProperty(process.env, "NODE_ENV", {
-      value: "production",
-      writable: true,
-    });
-    setTokens("acc", "ref");
-    expect(mockCookies.set).toHaveBeenCalledWith(
-      "access_token",
-      "acc",
-      expect.objectContaining<Record<string, unknown>>({ secure: true }),
-    );
-    Object.defineProperty(process.env, "NODE_ENV", { value: original });
+    // Jest's Windows process.env proxy updates its lookup table on assignment.
+    Reflect.set(process.env, "NODE_ENV", environment);
+    try {
+      setTokens("acc", "ref");
+      expect(mockCookies.set).toHaveBeenCalledWith(
+        "access_token",
+        "acc",
+        expect.objectContaining<Record<string, unknown>>({ secure }),
+      );
+    } finally {
+      if (original === undefined) {
+        Reflect.deleteProperty(process.env, "NODE_ENV");
+      } else {
+        Reflect.set(process.env, "NODE_ENV", original);
+      }
+    }
   });
 });
 

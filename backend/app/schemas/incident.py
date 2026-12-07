@@ -14,3 +14,8 @@ class IncidentResponse(BaseModel):
     blast_radius: dict
     remediation_steps: list[str]
     timeline: list[str]
+    mitigation_steps: list[str] = Field(default_factory=list)
+    rollback_steps: list[str] = Field(default_factory=list)
+    rollback_condition: str | None = None
+    natural_response: str = ""
+    analysis_timed_out: bool = False

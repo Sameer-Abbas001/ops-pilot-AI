@@ -36,7 +36,14 @@ class TerraformScoutAgent(BaseAgent):
             if not terraform_conf["terraform"]:
                 raise ValueError("'terraform' not configured in servers.json")
 
-            tools = await self._mcp_manager.get_tools(terraform_conf)
+            read_tools = {
+                "list_workspaces", "get_workspace_details", "list_runs", "get_run_details",
+                "get_plan_details", "list_registry_modules", "search_modules", "get_module_details",
+            }
+            tools = [
+                tool for tool in await self._mcp_manager.get_tools(terraform_conf)
+                if tool.name in read_tools
+            ]
             if not tools:
                 raise RuntimeError("Terraform MCP returned no tools")
 

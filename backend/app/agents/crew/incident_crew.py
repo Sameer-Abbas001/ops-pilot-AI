@@ -20,10 +20,11 @@ from .utils import WebSearchTool
 def get_crew_llm() -> OpenAICompletion:
     return OpenAICompletion(
         model=settings.LLM_MODEL,
-        api_key="ollama",
-        base_url=settings.ollama_chat_url,
+        api_key=settings.LLM_PROVIDER,
+        base_url=settings.llm_chat_url,
         temperature=settings.LLM_TEMPERATURE,
         timeout=settings.LLM_TIMEOUT_SECONDS,
+        max_tokens=settings.LLM_MAX_TOKENS,
         max_retries=settings.LLM_MAX_RETRIES,
     )
 

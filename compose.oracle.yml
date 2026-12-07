@@ -1,0 +1,86 @@
+name: ops-pilot-oracle
+
+services:
+  app:
+    build:
+      context: ./frontend
+      dockerfile: ../deploy/aws/frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_CHAT_ONLY: "true"
+        NEXT_PUBLIC_SHOW_FULL_SITE: "true"
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_CHAT_ONLY: "true"
+      NEXT_PUBLIC_SHOW_FULL_SITE: "true"
+      CHAT_AUTH_REQUIRED: "true"
+      CHAT_ALLOW_REGISTRATION: "${CHAT_ALLOW_REGISTRATION:-true}"
+      CHAT_PUBLIC_ORIGIN: "https://${APP_DOMAIN:?Set APP_DOMAIN in .oracle.env}"
+      CHAT_DATABASE_PATH: /app/data/accounts.sqlite
+      BONSAI_PRIVATE_HTTP: "true"
+      BONSAI_BASE_URL: http://bonsai:8080
+      BONSAI_MODEL: bonsai-2-4b
+      BONSAI_API_KEY: "${BONSAI_API_KEY:?Set BONSAI_API_KEY in .oracle.env}"
+      BONSAI_QUICK_TIMEOUT_MS: "20000"
+      BONSAI_ANALYSIS_TIMEOUT_MS: "60000"
+    volumes:
+      - accounts:/app/data
+    networks: [edge, inference]
+    depends_on:
+      - bonsai
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/demo/chat').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  bonsai:
+    image: "${BONSAI_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:9e7c030bddeb9cbaff272a4998bae7ddc6fb27fe218046d32be994beb87fe167}"
+    restart: unless-stopped
+    networks: [inference]
+    environment:
+      LLAMA_API_KEY: "${BONSAI_API_KEY:?Set BONSAI_API_KEY in .oracle.env}"
+    command:
+      - --model
+      - /models/Ternary-Bonsai-4B-Q2_0_g64.gguf
+      - --alias
+      - bonsai-2-4b
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "4096"
+      - --parallel
+      - "1"
+      - --threads
+      - "2"
+      - --threads-batch
+      - "2"
+      - --no-webui
+    volumes:
+      - ./models:/models:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks: [edge]
+    environment:
+      APP_DOMAIN: "${APP_DOMAIN:?Set APP_DOMAIN in .oracle.env}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/oracle/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+
+networks:
+  edge:
+  inference:
+    internal: true
+
+volumes:
+  accounts:
+  caddy_data:

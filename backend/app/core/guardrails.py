@@ -102,7 +102,7 @@ def check_prompt_injection(text: str) -> None:
 
     match = _INJECTION_RE.search(text)
     if match:
-        logger.warning(f"[Guardrails] Prompt injection detected: '{match.group()}'")
+        logger.warning("[Guardrails] Disallowed instruction pattern detected")
         raise GuardrailViolation(
             "Input contains disallowed instruction patterns. "
             "Please describe the incident without attempting to override system behaviour."
@@ -138,9 +138,12 @@ def scrub_pii(text: str) -> str:
     return anonymised.text
 
 
-def apply_all(text: str) -> str:
+def apply_all(text: str, *, length_limit: int | None = None) -> str:
     text = sanitise_input(text)
-    text = enforce_length(text)
+    if length_limit is None:
+        text = enforce_length(text)
+    elif len(text) > length_limit:
+        raise GuardrailViolation(f"Input exceeds {length_limit:,} characters. Split it into smaller parts.")
     check_prompt_injection(text)
     text = scrub_pii(text)
     return text

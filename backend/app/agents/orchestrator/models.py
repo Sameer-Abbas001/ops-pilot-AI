@@ -33,7 +33,9 @@ class IncidentState(BaseModel):
 
     # Remediator output
     remediation_steps: list[str] = Field(default_factory=list)
+    mitigation_steps: list[str] = Field(default_factory=list)
     rollback_steps: list[str] = Field(default_factory=list)
+    rollback_condition: str | None = None
     escalation_paths: list[dict] = Field(default_factory=list)
     runbook_references: list[str] = Field(default_factory=list)
 

@@ -1,0 +1,10 @@
+Ops-Pilot sample incident questions
+
+1. Expired TLS certificate
+We renewed the TLS certificate yesterday. Clients report that the certificate has expired only through one of two load balancers. Give a hypothesis, two read-only checks, and one fix if confirmed.
+
+2. Checkout pod memory limit
+After a rollout, only the new checkout pods restart immediately at startup with OOMKilled. Their container memory limit was reduced from 1 GiB to 512 MiB. Old pods still run under the 1 GiB limit and are healthy. Give a hypothesis, two read-only checks, and one conditional mitigation.
+
+3. DNS resolution
+Pods in one namespace time out when resolving internal service names. They can reach those services by IP. Pods in another namespace resolve the same names. Give two read-only checks and say what evidence would support changing DNS access.

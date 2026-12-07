@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
-import ProfileMenu from "./components/ProfileMenu";
+import Script from "next/script";
+import { RuntimeSettingsProvider } from "./components/RuntimeSettingsProvider";
 import "./globals.css";
+import "./shell.css";
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
@@ -34,10 +36,13 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${jetbrainsMono.variable} ${spaceGrotesk.variable}`}
+      suppressHydrationWarning
     >
       <body>
-        <ProfileMenu />
-        {children}
+        <Script id="ops-pilot-theme" strategy="beforeInteractive">
+          {`try { document.documentElement.dataset.theme = localStorage.getItem('ops-pilot-theme') === 'light' ? 'light' : 'dark'; localStorage.removeItem('ops_pilot_github_config'); localStorage.removeItem('ops_pilot_terraform_config'); } catch {}`}
+        </Script>
+        <RuntimeSettingsProvider>{children}</RuntimeSettingsProvider>
       </body>
     </html>
   );

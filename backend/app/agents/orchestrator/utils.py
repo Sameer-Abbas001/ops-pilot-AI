@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+from app.core.incident_advice import requested_check_count, wants_mitigation
+
 from ..conversationalist.models import ChatTurn
 from .models import IncidentState
 
@@ -92,6 +94,30 @@ def _safe_join(value: Any) -> str:
     return _safe_str(value)
 
 
+def render_incident_findings(state: "IncidentState", *, read_only: bool = False) -> str:
+    parts = [
+        f"**Leading hypothesis** {state.root_cause}"
+        if state.root_cause else "**Leading hypothesis** The available evidence is insufficient to identify the cause."
+    ]
+    if state.remediation_steps:
+        checks = "\n".join(f"{index}. {step}" for index, step in enumerate(state.remediation_steps, 1))
+        label = "Read-only checks" if read_only else "Checks and next steps"
+        parts.append(f"**{label}**\n\n{checks}")
+    elif not read_only:
+        parts.append("**Next check** Compare the first failing request or job with a healthy equivalent and review what changed.")
+    if read_only and len(state.remediation_steps) < (requested_check_count(state.query) or 1):
+        parts.append("Share the exact error, affected resource, and timing to identify more read-only checks.")
+    if state.mitigation_steps:
+        parts.append("**Mitigation**\n\n" + "\n".join(f"- {step}" for step in state.mitigation_steps))
+    elif read_only and wants_mitigation(state.query):
+        parts.append("**Mitigation** Wait for the checks to confirm the cause before changing the system.")
+    if state.rollback_condition:
+        parts.append(f"**Rollback condition** {state.rollback_condition}")
+    if state.rollback_steps:
+        parts.append("**Rollback steps**\n\n" + "\n".join(f"- {step}" for step in state.rollback_steps))
+    return "\n\n".join(parts)
+
+
 def form_orchestrator_output(state: "IncidentState") -> str:
     parts = ["Orchestration Done"]
 
@@ -110,6 +136,8 @@ def form_orchestrator_output(state: "IncidentState") -> str:
         "Terraform Scout": state.terraform_scout_summary,
         "Ops Diagnostics": state.ops_analyst_result,
         "Remediation Steps": state.remediation_steps,
+        "Mitigation": state.mitigation_steps,
+        "Rollback Condition": state.rollback_condition,
         "Rollback Steps": state.rollback_steps,
         "Escalation Paths": state.escalation_paths,
         "Runbooks": state.runbook_references,

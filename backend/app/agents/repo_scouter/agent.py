@@ -62,7 +62,13 @@ class RepoScoutAgent(BaseAgent):
         if not github_conf["github"]:
             raise ValueError("'github' not configured in servers.json")
 
-        tools = await self._mcp_manager.get_tools(github_conf)
+        read_tools = {
+            "get_commit", "list_commits", "get_pull_request", "list_pull_requests",
+            "get_pull_request_status", "get_pull_request_files", "list_workflow_runs",
+            "get_workflow_run", "list_workflows", "get_file_contents", "search_issues",
+            "search_pull_requests", "pull_request_read",
+        }
+        tools = [tool for tool in await self._mcp_manager.get_tools(github_conf) if tool.name in read_tools]
         if not tools:
             raise RuntimeError(
                 "GitHub MCP returned no tools — is GITHUB_TOKEN set and mcp-server-github installed?"

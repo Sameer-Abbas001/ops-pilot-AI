@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from typing import Annotated
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from markitdown import DocumentConverter, StreamInfo
 from markitdown.converters import (
     CsvConverter,
@@ -19,6 +19,8 @@ from markitdown.converters import (
 from pydantic import BaseModel
 
 from app.agents.document_processor.models import DocumentProcessorOutput
+from app.api.deps import get_optional_user
+from app.db.models import User
 from logger import logger
 from settings import settings
 
@@ -80,7 +82,9 @@ def _convert_upload(upload: UploadFile) -> DocumentProcessorOutput:
         logger.warning("Document conversion failed for %s: %s", extension, type(exc).__name__)
         raise HTTPException(422, f"Could not read {filename}. Check that the file opens.") from exc
 
-    markdown = result.markdown.strip()[:settings.MAX_QUERY_LENGTH]
+    markdown = result.markdown.strip()
+    if len(markdown) > settings.MAX_DOCUMENT_CONTEXT_LENGTH:
+        raise HTTPException(413, f"{filename} exceeds the analysis text limit. Split it into smaller files.")
     if not markdown:
         raise HTTPException(422, f"{filename} has no readable text.")
 
@@ -96,9 +100,12 @@ def _convert_upload(upload: UploadFile) -> DocumentProcessorOutput:
 @router.post("/convert", response_model=DocumentConversionResponse)
 def convert_documents(
     files: Annotated[list[UploadFile], File(min_length=1, max_length=5)],
+    current_user: User | None = Depends(get_optional_user),
 ) -> DocumentConversionResponse:
+    if current_user is None and not settings.ALLOW_GUEST_ANALYSIS:
+        raise HTTPException(401, "Sign in to upload documents.")
     documents = [_convert_upload(upload) for upload in files]
-    return DocumentConversionResponse(
-        documents=documents,
-        combined_markdown="\n\n---\n\n".join(document.markdown for document in documents),
-    )
+    combined = "\n\n---\n\n".join(document.markdown for document in documents)
+    if len(combined) > settings.MAX_DOCUMENT_CONTEXT_LENGTH:
+        raise HTTPException(413, "The files exceed the combined analysis text limit. Upload fewer files at once.")
+    return DocumentConversionResponse(documents=documents, combined_markdown=combined)

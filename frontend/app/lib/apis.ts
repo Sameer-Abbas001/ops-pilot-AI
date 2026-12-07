@@ -1,18 +1,27 @@
 import Cookies from "js-cookie";
 import { z } from "zod";
+import { chatOnlyPath, isChatOnlyEnabled } from "./chat-only";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export interface RuntimeSettings {
+  llm_provider: "ollama" | "llama.cpp";
   llm_model: string;
+  llm_quick_model?: string;
   runtime_integration_settings: boolean;
+  guest_analysis_enabled?: boolean;
+  stateless_chat?: boolean;
+  stateless_analysis_enabled?: boolean;
+  chat_auth_required?: boolean;
+  chat_account?: { email: string } | null;
+  chat_registration_enabled?: boolean;
   github_token_set: boolean;
   terraform_token_set: boolean;
 }
 
 export async function getRuntimeSettings(): Promise<RuntimeSettings> {
   return handleResponse<RuntimeSettings>(
-    await fetch(`${API}/api/v1/settings/`),
+    await fetch(isChatOnlyEnabled() ? chatOnlyPath : API + "/api/v1/settings/"),
   );
 }
 
@@ -69,6 +78,24 @@ async function handleResponse<T>(res: Response): Promise<T> {
   }
 
   throw new ApiException(res.status, body);
+}
+
+export interface ContactDraft {
+  name: string;
+  email: string;
+  topic: string;
+  message: string;
+}
+
+export async function sendContact(draft: ContactDraft): Promise<void> {
+  const response = await fetch(`${API}/api/v1/contact`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(draft),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const result = await handleResponse<{ sent: boolean }>(response);
+  if (result.sent !== true) throw new Error("The server did not confirm delivery.");
 }
 
 const RegisterSchema = z.object({
@@ -204,11 +231,20 @@ export async function listChats(): Promise<ChatSession[]> {
   return res.json();
 }
 
+export async function getChatMessages(sessionId: string): Promise<{ role: string; content: string }[]> {
+  const response = await fetch(API + "/api/v1/chat/" + encodeURIComponent(sessionId) + "/messages", {
+    headers: authHeaders(),
+    cache: "no-store",
+  });
+  return handleResponse(response);
+}
+
 export async function deleteChat(sessionId: string): Promise<void> {
-  await fetch(`${API}/api/v1/chat/${sessionId}`, {
+  const response = await fetch(API + "/api/v1/chat/" + encodeURIComponent(sessionId), {
     method: "DELETE",
     headers: authHeaders(),
   });
+  if (!response.ok) await handleResponse(response);
 }
 
 export async function uploadDocuments(
@@ -226,6 +262,26 @@ export async function uploadDocuments(
   return handleResponse<DocumentConversionResponse>(res);
 }
 
+export type ChatResponseMode = "quick" | "analysis";
+
+export async function askDemoQuestion(
+  query: string,
+  responseMode: ChatResponseMode,
+  includeChatSession: boolean,
+  signal: AbortSignal,
+) {
+  const response = await fetch(chatOnlyPath, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    credentials: includeChatSession ? "same-origin" : "omit",
+    cache: "no-store",
+    signal,
+    body: JSON.stringify({ query, response_mode: responseMode }),
+  });
+  const { answer } = await handleResponse<{ answer: string }>(response);
+  return answer;
+}
+
 export function streamIncident(
   query: string,
   sessionId: string | null,
@@ -235,62 +291,110 @@ export function streamIncident(
   onDone: (sessionId: string) => void,
   onError: (err: Error | ApiException) => void,
   attachmentFilenames?: string[],
+  responseMode: ChatResponseMode = "analysis",
+  sendAuth = true,
+  includeChatSession = false,
 ): () => void {
-  const params = new URLSearchParams({ query });
-  if (sessionId) params.set("session_id", sessionId);
-  if (documentContext.trim()) params.set("document_context", documentContext);
-  if (attachmentFilenames && attachmentFilenames.length > 0)
-    params.set("document_filenames", attachmentFilenames.join(","));
-  if (enabledAgents.length)
-    params.set("enabled_agents", enabledAgents.join(","));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort("Analysis connection timed out."), 150_000);
 
-  const token = getAccessToken();
-  if (token) params.set("token", token);
-
-  const url = `${API}/api/v1/stream/incident?${params.toString()}`;
-  const es = new EventSource(url);
-
-  const types = ["session", "step", "graph", "reasoning", "result"];
-  types.forEach((type) => {
-    es.addEventListener(type, (e: MessageEvent) => {
-      try {
-        const parsed = JSON.parse(e.data);
-        onEvent({ ...parsed, event: type } as StreamEvent);
-      } catch {
-        onEvent({ event: type, data: e.data });
+  async function readEvents() {
+    if (isChatOnlyEnabled()) {
+      const answer = await askDemoQuestion(query, responseMode, includeChatSession, controller.signal);
+      if (!controller.signal.aborted) {
+        onEvent({
+          event: "result",
+          data: { natural_response: answer, response_mode: responseMode, is_incident_relevant: false },
+        });
+        onDone("");
       }
-    });
-  });
-
-  es.addEventListener("error_event", (e: MessageEvent) => {
-    try {
-      const parsed = JSON.parse(e.data) as ApiError;
-      onError(new ApiException(422, parsed));
-    } catch {
-      onError(new Error("Unknown stream error"));
+      return;
     }
-    es.close();
-  });
 
-  es.addEventListener("done", (e: MessageEvent) => {
-    try {
-      onDone(JSON.parse(e.data).session_id);
-    } catch {
-      onDone("");
-    }
-    es.close();
-  });
-
-  es.onerror = () => {
-    onError(
-      new ApiException(503, {
-        detail: "SSE connection failed. Is the backend running?",
+    const response = await fetch(API + "/api/v1/stream/incident", {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+        ...(sendAuth ? authHeaders() : {}),
+      },
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: controller.signal,
+      body: JSON.stringify({
+        query,
+        session_id: sessionId,
+        document_context: documentContext.trim(),
+        document_filenames: attachmentFilenames ?? [],
+        enabled_agents: enabledAgents,
+        response_mode: responseMode,
       }),
-    );
-    es.close();
-  };
+    });
+    if (!response.ok) await handleResponse(response);
+    if (!response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
+      throw new Error("The backend did not open an analysis stream.");
+    }
 
-  return () => es.close();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        let separator = /\r?\n\r?\n/.exec(buffer);
+        while (separator) {
+          const frame = buffer.slice(0, separator.index);
+          buffer = buffer.slice(separator.index + separator[0].length);
+          const lines = frame.split(/\r?\n/);
+          const type = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+          const payload = lines
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5).replace(/^ /, ""))
+            .join("\n");
+          if (type && payload) {
+            const parsed = JSON.parse(payload);
+            if (type === "error_event") throw new ApiException(422, parsed);
+            if (type === "done") {
+              onDone(typeof parsed.session_id === "string" ? parsed.session_id : "");
+              return;
+            }
+            if (["session", "step", "graph", "reasoning", "result"].includes(type)) {
+              onEvent({ ...parsed, event: type, data: type === "session" ? parsed : parsed.data });
+            }
+          }
+          separator = /\r?\n\r?\n/.exec(buffer);
+        }
+        if (done) throw new Error("Analysis connection closed before completion.");
+        if (buffer.length > 2_000_000) throw new Error("An analysis event exceeded the size limit.");
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
+  void readEvents().catch((error: unknown) => {
+    if (controller.signal.aborted) {
+      if (typeof controller.signal.reason === "string") onError(new Error(controller.signal.reason));
+      return;
+    }
+    onError(error instanceof Error ? error : new Error("Analysis connection failed."));
+  }).finally(() => clearTimeout(timeout));
+
+  return () => controller.abort();
+}
+
+export async function updateChatAccount(
+  action: "register" | "login" | "logout",
+  credentials?: { email: string; password: string },
+) {
+  return handleResponse<{ ok: boolean }>(await fetch("/api/demo/auth", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ action, ...credentials }),
+  }));
 }
 
 export async function startOAuth(
