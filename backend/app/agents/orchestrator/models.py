@@ -17,6 +17,7 @@ class IncidentState(BaseModel):
     document_context: str = ""
     document_context_chars: int = 0
     document_filenames: list = Field(default_factory=list)
+    verified_calculations: str = ""
 
     # Entity extractor output
     entities: dict = Field(default_factory=dict)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api import build_api_router
+from app.core.guardrails import scrub_pii
 from logger import logger
 from settings import settings
 
@@ -32,8 +34,16 @@ class _AccessLogPathsOnly(logging.Filter):
 logging.getLogger("uvicorn.access").addFilter(_AccessLogPathsOnly())
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if settings.fast_chat_enabled or settings.LLM_MODEL_ONLY:
+        scrub_pii("Ops-Pilot startup check.")
+    yield
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
+        lifespan=lifespan,
         title="Ops-Pilot",
         description=(
             "AI-powered multi-agent DevOps incident response platform. "

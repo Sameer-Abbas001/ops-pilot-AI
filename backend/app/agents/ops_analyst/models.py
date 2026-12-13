@@ -33,3 +33,4 @@ class OpsAnalystOutput(BaseModel):
     service_name: str
     result: str = Field(description="Final structured answer from the agent")
     tools_used: list[str] = Field(default_factory=list)
+    timed_out: bool = False

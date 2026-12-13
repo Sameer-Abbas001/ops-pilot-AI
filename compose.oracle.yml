@@ -16,34 +16,36 @@ services:
       CHAT_ALLOW_REGISTRATION: "${CHAT_ALLOW_REGISTRATION:-true}"
       CHAT_PUBLIC_ORIGIN: "https://${APP_DOMAIN:?Set APP_DOMAIN in .oracle.env}"
       CHAT_DATABASE_PATH: /app/data/accounts.sqlite
-      BONSAI_PRIVATE_HTTP: "true"
-      BONSAI_BASE_URL: http://bonsai:8080
-      BONSAI_MODEL: bonsai-2-4b
-      BONSAI_API_KEY: "${BONSAI_API_KEY:?Set BONSAI_API_KEY in .oracle.env}"
-      BONSAI_QUICK_TIMEOUT_MS: "20000"
-      BONSAI_ANALYSIS_TIMEOUT_MS: "60000"
+      LLM_PRIVATE_HTTP: "true"
+      LLM_FAST_CHAT: "${LLM_FAST_CHAT:-false}"
+      LLM_MODEL_ONLY: "${LLM_MODEL_ONLY:-true}"
+      LLM_BASE_URL: http://model:8080
+      LLM_MODEL: "${LLM_MODEL:-lfm3:1.7b-q4_K_M}"
+      LLM_API_KEY: "${LLM_API_KEY:-${BONSAI_API_KEY:?Set LLM_API_KEY in .oracle.env}}"
+      LLM_QUICK_TIMEOUT_MS: "95000"
+      LLM_ANALYSIS_TIMEOUT_MS: "165000"
     volumes:
       - accounts:/app/data
     networks: [edge, inference]
     depends_on:
-      - bonsai
+      - model
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/demo/chat').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  bonsai:
-    image: "${BONSAI_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:9e7c030bddeb9cbaff272a4998bae7ddc6fb27fe218046d32be994beb87fe167}"
+  model:
+    image: "${LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:9e7c030bddeb9cbaff272a4998bae7ddc6fb27fe218046d32be994beb87fe167}"
     restart: unless-stopped
     networks: [inference]
     environment:
-      LLAMA_API_KEY: "${BONSAI_API_KEY:?Set BONSAI_API_KEY in .oracle.env}"
+      LLAMA_API_KEY: "${LLM_API_KEY:-${BONSAI_API_KEY:?Set LLM_API_KEY in .oracle.env}}"
     command:
       - --model
-      - /models/Ternary-Bonsai-4B-Q2_0_g64.gguf
+      - "/models/${LLM_MODEL_FILE:-LFM3-1.7B-Q4_K_M.gguf}"
       - --alias
-      - bonsai-2-4b
+      - "${LLM_MODEL:-lfm3:1.7b-q4_K_M}"
       - --host
       - 0.0.0.0
       - --port
@@ -53,9 +55,19 @@ services:
       - --parallel
       - "1"
       - --threads
-      - "2"
+      - "1"
       - --threads-batch
-      - "2"
+      - "1"
+      - --batch-size
+      - "128"
+      - --ubatch-size
+      - "128"
+      - --cache-ram
+      - "0"
+      - --reasoning-format
+      - deepseek
+      - --reasoning-budget
+      - "96"
       - --no-webui
     volumes:
       - ./models:/models:ro

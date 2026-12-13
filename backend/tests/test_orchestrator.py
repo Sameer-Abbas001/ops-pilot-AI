@@ -34,7 +34,7 @@ async def test_orchestrator_streams_all_steps(
         patch.object(o._terraform_scout, "run", new_callable=AsyncMock,
                      return_value=SimpleNamespace(summary="No drift.", tools_used=[])),
         patch.object(o._ops_analyst, "run", new_callable=AsyncMock,
-                     return_value=SimpleNamespace(result="High checkout latency.", tools_used=[])),
+                     return_value=SimpleNamespace(result="High checkout latency.", tools_used=[], timed_out=False)),
         patch.object(o._crew, "run", new_callable=AsyncMock, return_value="crew report"),
         patch.object(o._root_cause, "run", new_callable=AsyncMock, return_value=mock_root_cause),
         patch.object(o._remediator, "run", new_callable=AsyncMock, return_value=mock_remediation),
@@ -197,3 +197,24 @@ async def test_full_read_only_review_filters_changes_and_conditions_mitigation(
     assert "immediately" not in reply["natural_response"]
     assert "Drain the affected node immediately." not in str(events)
     writer.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_full_document_review_uses_source_without_inventing_an_incident(monkeypatch):
+    orchestrator = IncidentOrchestrator()
+    classifier = AsyncMock(side_effect=AssertionError("Guide review is not an incident"))
+    writer = AsyncMock(return_value=SimpleNamespace(
+        natural_response="This is a procedure. The source gives no deployment status.",
+        summary_for_history="Reviewed the guide.",
+    ))
+    monkeypatch.setattr(orchestrator._classifier, "run", classifier)
+    monkeypatch.setattr(orchestrator._conversationalist, "run", writer)
+    guide = "Start the application. Check its health endpoint after deployment."
+    events = [event async for event in orchestrator.run_with_stream(
+        "Summarize the deployment guide.", "source-review", document_context=guide,
+        enabled_agents={"document_processor"}, use_playbooks=False, allow_live_evidence=False,
+    )]
+    classifier.assert_not_called()
+    assert writer.await_args.args[0].document_evidence == guide
+    assert events[-1].data["is_incident_relevant"] is False
+    assert "no deployment status" in events[-1].data["natural_response"]

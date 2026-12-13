@@ -125,3 +125,22 @@ test.each(["quick", "analysis"] as const)(
     }
   },
 );
+
+
+test.each([["quick", 5_000], ["analysis", 10_000]] as const)("fast %s uses its browser deadline", async (mode, limit) => {
+  jest.useFakeTimers();
+  const originalFetch = jest.spyOn(global, "fetch").mockImplementation((_url, init) => (
+    new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }))
+  ));
+  try {
+    const onError = jest.fn();
+    streamIncident("test incident", null, "", [], jest.fn(), jest.fn(), onError, [], mode, false, false, true);
+    await jest.advanceTimersByTimeAsync(limit - 1);
+    expect(onError).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(onError).toHaveBeenCalledWith(new Error("A verified reply was unavailable within the time limit."));
+  } finally {
+    originalFetch.mockRestore();
+    jest.useRealTimers();
+  }
+});

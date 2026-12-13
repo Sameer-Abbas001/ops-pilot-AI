@@ -376,3 +376,24 @@ def test_extended_question_list_preserves_required_content_and_scope(query, requ
     [reply] = matching_triage_replies(query)
     assert all(detail in reply for detail in required)
     assert all(detail not in reply for detail in excluded)
+
+
+def test_model_checks_keep_each_requested_comparison_and_its_result():
+    from app.services.quick_triage import format_triage_reply
+
+    draft = (
+        "## Read-only checks\n\n"
+        "1. Compare the same order on the primary and replica. "
+        "If only the replica shows Pending, that supports replication lag.\n"
+        "2. Inspect what the dashboard served from cache for the order. "
+        "If the cached response shows Pending while the replica shows Completed, that supports stale cache.\n"
+        "## Mitigation\n\nRestart the dashboard."
+    )
+    response = format_triage_reply(
+        draft, "How would you tell replica lag from stale cache? Give one read-only check for each."
+    )
+    assert "1. Compare the same order on the primary and replica." in response
+    assert "If only the replica shows Pending" in response
+    assert "2. Inspect what the dashboard served from cache" in response
+    assert "If the cached response shows Pending" in response
+    assert "Restart the dashboard" not in response

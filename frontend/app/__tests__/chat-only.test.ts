@@ -106,6 +106,31 @@ test("Oracle can reach the authenticated Bonsai service on its private Docker ne
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
+test.each(["gemma-4-e2b-it", "lfm3:1.7b-q4_K_M"])(
+  "%s uses one private endpoint and enables thinking only in Analysis",
+  async (model) => {
+    process.env.LLM_BASE_URL = "http://model:8080";
+    process.env.LLM_PRIVATE_HTTP = "true";
+    process.env.LLM_API_KEY = "model-key";
+    process.env.LLM_MODEL = model;
+    const upstream = jest.spyOn(global, "fetch").mockImplementation(
+      async () => modelAnswer("Check how long requests wait for a worker."),
+    );
+
+    expect((await POST(question("What is request queueing?", "quick"))).status).toBe(200);
+    expect((await POST(question("What is request queueing?", "analysis"))).status).toBe(200);
+    const [quick, analysis] = upstream.mock.calls.map(([, request]) => JSON.parse(String(request?.body)));
+    expect(String(upstream.mock.calls[0][0])).toBe("http://model:8080/v1/chat/completions");
+    expect(upstream.mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer model-key" });
+    expect(quick).toMatchObject({ model, chat_template_kwargs: { enable_thinking: false } });
+    expect(analysis).toMatchObject({ model: quick.model, chat_template_kwargs: { enable_thinking: true } });
+    expect(analysis.max_tokens).toBeGreaterThan(quick.max_tokens);
+    expect(await GET(new Request("http://opspilot.test/api/demo/chat")).json()).toMatchObject({
+      llm_model: model,
+    });
+  },
+);
+
 function modelAnswer(content: string) {
   return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
 }
@@ -120,6 +145,22 @@ test("an unsafe draft or invented rollback trigger is retried and never returned
   const { answer } = await response.json();
   expect(answer).toContain("couldn't verify");
   expect(answer).not.toMatch(/truncate|1000|v1.7/);
+});
+
+test("one check for each requested cause produces one check per cause", async () => {
+  const answer = [
+    "## Plausible causes",
+    "1. A late acknowledgment caused redelivery.",
+    "2. The producer published twice.",
+    "## Read-only checks",
+    "1. Compare delivery attempts for the same message ID.",
+    "2. Compare successful publish events for the same order ID.",
+  ].join("\n");
+  const upstream = jest.spyOn(global, "fetch").mockResolvedValue(modelAnswer(answer));
+  const result = await POST(question("Orders get duplicate emails. Give two plausible causes and one read-only check for each.", "analysis"));
+
+  expect(await result.json()).toEqual({ answer });
+  expect(upstream).toHaveBeenCalledTimes(1);
 });
 
 test("a missing requested check triggers one revision and the corrected answer is returned", async () => {
@@ -157,4 +198,73 @@ test("an illustrative numeric threshold in a production recommendation cannot by
   const response = await POST(question("CPU rose after enabling compression. Give one mitigation if confirmed.", "analysis"));
   expect(upstream).toHaveBeenCalledTimes(2);
   expect((await response.json()).answer).not.toContain("1MB");
+});
+
+
+test.each(["quick", "analysis"])("fast %s uses reviewed checks or asks for evidence", async (mode) => {
+  process.env.LLM_FAST_CHAT = "true";
+  const upstream = jest.spyOn(global, "fetch");
+  const incident = "After an API gateway update, one customer starts getting HTTP 429 errors. Their request rate stayed flat, and other customers are unaffected. Give two plausible causes and one read-only check for each. How would you tell whether their rate limit was lowered or their requests are being counted together with another customer's?";
+  const response = await POST(question(incident, mode));
+  expect(response.status).toBe(200);
+  expect((await response.json()).answer).toMatch(/effective limit, window, and policy/);
+  const unfamiliar = await POST(question("The new release is acting oddly. Tell me what broke.", mode));
+  expect((await unfamiliar.json()).answer).toMatch(/don’t have a verified answer/);
+  expect(await GET(new Request("http://opspilot.test/api/demo/chat")).json()).toMatchObject({ fast_chat: true });
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+
+test.each(["quick", "analysis"])("model-only %s sends even a playbook match to the model", async (mode) => {
+  process.env.LLM_FAST_CHAT = "true";
+  process.env.LLM_MODEL_ONLY = "true";
+  const upstream = jest.spyOn(global, "fetch").mockImplementation(async () =>
+    modelAnswer("Compare per-container memory peaks against its effective limit."));
+  const query = "Pods report OOMKilled. We lowered the container memory limit from 1 GiB to 512 MiB.";
+  expect(await (await POST(question(query, mode))).json()).toEqual({
+    answer: "Compare per-container memory peaks against its effective limit.",
+  });
+  expect(await GET(new Request("http://opspilot.test/api/demo/chat")).json()).toMatchObject({
+    fast_chat: false,
+    model_only: true,
+  });
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+
+test("one check per named explanation can return multiple read-only checks", async () => {
+  process.env.LLM_MODEL_ONLY = "true";
+  const answer = [
+    "## Read-only checks",
+    "1. Compare when the job was due with when it was enqueued. A late enqueue supports a scheduling delay.",
+    "2. Compare enqueue time with worker start time for the same job. A longer interval supports queue wait.",
+  ].join("\n");
+  const upstream = jest.spyOn(global, "fetch").mockResolvedValue(modelAnswer(answer));
+  const response = await POST(question(
+    "The email arrived late. Was it late scheduling or queue wait? Give one read-only check for each.",
+    "analysis",
+  ));
+  expect(await response.json()).toEqual({ answer });
+  const systemPrompt = JSON.parse(String(upstream.mock.calls[0][1]?.body)).messages[0].content;
+  expect(systemPrompt).toContain("for each named explanation");
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
+
+test("the chatbot credits its project developer and the configured foundation model", async () => {
+  process.env.LLM_MODEL_ONLY = "true";
+  process.env.LLM_BASE_URL = "http://localhost:18084";
+  process.env.LLM_MODEL = "lfm3:1.7b-q4_K_M";
+  const answer = "Sameer Abbas developed Ops-Pilot and integrated its model.";
+  const upstream = jest.spyOn(global, "fetch").mockResolvedValue(modelAnswer(answer));
+  const response = await POST(question("Who is your developer?"));
+  expect(await response.json()).toEqual({ answer });
+  const request = JSON.parse(String(upstream.mock.calls[0][1]?.body));
+  expect(request.messages[0].content).toContain("Ops-Pilot was developed by Sameer Abbas");
+  expect(request.messages[0].content).not.toContain("Liquid AI");
+  expect(request.messages[1].content).toContain("this question about this app: Who is your developer?");
+
+  await POST(question("Who developed your underlying foundation model?"));
+  const modelRequest = JSON.parse(String(upstream.mock.calls[1][1]?.body));
+  expect(modelRequest.messages[0].content).toContain("LFM3 from Liquid AI");
 });

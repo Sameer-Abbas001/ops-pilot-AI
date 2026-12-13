@@ -141,7 +141,8 @@ async def test_ops_analyst_timeout_graceful(base_input_general):
             result = await agent.run(base_input_general)
 
     assert isinstance(result, OpsAnalystOutput)
-    assert "timed out" in result.result.lower() or result.result != ""
+    assert result.timed_out
+    assert "timed out" in result.result.lower()
 
 
 @pytest.mark.asyncio

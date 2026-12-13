@@ -19,6 +19,14 @@ test("a lowered deadline is tied to retries without inventing evidence or a fix"
   expect(answer).not.toContain("Conditional mitigation");
 });
 
+test.each(["quick", "analysis"] as const)("separates queue time from execution in %s", (mode) => {
+  const query = "Exports take longer. Give two plausible causes and one read-only check for each. How do we distinguish waiting for a worker from actually running on one?";
+  const answer = groundedIncidentAnswer(query, mode);
+  expect(answer).toContain("queued-to-started");
+  expect(answer).toContain("started-to-finished");
+  expect(groundedIncidentAnswer("Exports take longer. Give two plausible causes and two read-only checks.", mode)).toBeNull();
+});
+
 test("other questions are sent to the model", () => {
   expect(groundedIncidentAnswer("Why are recommendations sometimes slow?", "analysis")).toBeNull();
   expect(groundedIncidentAnswer("Traffic rose and recommendations are slow. Searches without recommendations are not normal either.", "analysis")).toBeNull();

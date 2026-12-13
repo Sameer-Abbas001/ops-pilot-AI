@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app.core import BaseAgent, format_prompt
 from mcp_servers.mcp_client_manager import MCPClientManager
+from settings import settings
 
 from .models import OpsAnalystInput, OpsAnalystOutput
 
@@ -94,17 +95,16 @@ class OpsAnalystAgent(BaseAgent):
                     {"messages": [("user", user_message)]},
                     config=config,
                 ),
-                timeout=45.0,
+                timeout=settings.LLM_TIMEOUT_SECONDS,
             )
-        except asyncio.TimeoutError:
-            self._log("Timed out after 45 s", level="error")
+        except TimeoutError:
+            self._log("Telemetry analysis timed out", level="warning")
             return OpsAnalystOutput(
                 task=inp.task.value,
                 service_name=inp.service_name,
-                result=(
-                    "OpsAnalystAgent timed out. Check that the ops-inspector MCP server is running."
-                ),
+                result="Ops Analyst timed out before it could finish reviewing the telemetry.",
                 tools_used=self._tool_names,
+                timed_out=True,
             )
 
         messages = response.get("messages", [])

@@ -20,7 +20,7 @@ from .utils import WebSearchTool
 def get_crew_llm() -> OpenAICompletion:
     return OpenAICompletion(
         model=settings.LLM_MODEL,
-        api_key=settings.LLM_PROVIDER,
+        api_key=settings.llm_client_key,
         base_url=settings.llm_chat_url,
         temperature=settings.LLM_TEMPERATURE,
         timeout=settings.LLM_TIMEOUT_SECONDS,
@@ -127,11 +127,9 @@ class IncidentAnalysisCrew:
             verbose=False,
         )
 
-        try:
-            result = await crew.kickoff_async()
-            output: str = str(result)
-            logger.info(f"[IncidentAnalysisCrew] Completed, {len(output)} chars")
-            return output
-        except Exception as exc:
-            logger.warning(f"[IncidentAnalysisCrew] Failed: {exc}")
-            return f"Web intelligence gathering failed: {exc}"
+        result = await crew.kickoff_async()
+        output = str(result).strip()
+        if not output:
+            raise ValueError("CrewAI returned no enrichment report.")
+        logger.info(f"[IncidentAnalysisCrew] Completed, {len(output)} chars")
+        return output

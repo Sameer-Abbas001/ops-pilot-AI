@@ -54,22 +54,22 @@ Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orc
 
 For the account-backed deployment with SQLite and Bonsai on one ARM VM, see the [Oracle Cloud setup](deploy/oracle/README.md).
 
-This interview deployment runs typed Quick Reply and Analysis in Next.js with Bonsai. It needs no accounts, database, or FastAPI service. Each question is independent, and the current tab forgets the chat when reloaded.
+This interview deployment runs typed Quick Reply and Analysis in Next.js with LFM3 1.7B. It needs no accounts, database, or FastAPI service. Each question is independent, and the current tab forgets the chat when reloaded.
 
-Quick Reply gives a short answer. Analysis uses the same loaded model with a larger reply budget to explain likely causes, supporting evidence, and what each check would confirm. Both use one model request. The specialist-agent timeline is available in the account-backed application.
+Quick Reply gives a direct answer. Analysis enables the model's thinking mode and gives it a larger reply budget to explain likely causes, supporting evidence, and what each check would confirm. The specialist-agent timeline is available in the account-backed application.
 
 In Vercel, import the repository as a Next.js project with frontend as the Root Directory. Set these project environment variables and deploy.
 
 | Variable | Value |
 | --- | --- |
 | NEXT_PUBLIC_CHAT_ONLY | true |
-| BONSAI_BASE_URL | The HTTPS origin of your llama.cpp server, optionally ending in /v1 |
-| BONSAI_MODEL | The model ID reported by that server, such as bonsai-2-4b |
-| BONSAI_API_KEY | The matching server-side API key from your model endpoint |
+| LLM_BASE_URL | The HTTPS origin of your llama.cpp server, optionally ending in /v1 |
+| LLM_MODEL | The model ID reported by that server, such as lfm3:1.7b-q4_K_M |
+| LLM_API_KEY | The matching server-side API key from your model endpoint |
 
-Vercel must be able to reach the Bonsai server. Expose it through HTTPS with API-key authentication on the model server or proxy. Keep BONSAI_API_KEY private in Vercel and avoid the NEXT_PUBLIC_ prefix for it. If Bonsai runs on your Windows PC, a protected HTTPS tunnel can reach it while the PC stays on. The app does not write a transcript to disk or browser storage.
+Vercel must be able to reach the model server. Expose it through HTTPS with API-key authentication on the model server or proxy. Keep LLM_API_KEY private in Vercel and avoid the NEXT_PUBLIC_ prefix for it. The app does not write a transcript to disk or browser storage.
 
-For local testing, set NEXT_PUBLIC_CHAT_ONLY=true and BONSAI_BASE_URL=http://127.0.0.1:18081 in frontend/.env.local, start Bonsai, and run npm run dev from frontend. Open /chat and choose a response mode. Use /chat?example=tls for Quick Reply or /chat?example=memory for Analysis. Keep your existing FastAPI configuration for the account-backed application.
+For local testing, set NEXT_PUBLIC_CHAT_ONLY=true, LLM_BASE_URL=http://127.0.0.1:18083, and LLM_MODEL=lfm3:1.7b-q4_K_M in frontend/.env.local, start LFM3, and run npm run dev from frontend. Open /chat and choose a response mode. Use /chat?example=tls for Quick Reply or /chat?example=memory for Analysis. Keep your existing FastAPI configuration for the account-backed application.
 
 ## Database-free chat
 
@@ -486,6 +486,26 @@ The `sync_web_intelligence_to_graph` Celery task (runs hourly) writes `WebKnowle
 The API and Celery workers use the same model settings for LangChain and CrewAI. The web app shows the active model and runtime under **Settings**.
 
 Chat starts in **Quick reply** mode. It uses evidence-based playbooks for recognized incidents and at most one short model call for other requests or overlapping signals. Set `LLM_QUICK_MODEL` to a smaller model ID available at the same endpoint, such as `bonsai-2-4b`. The defaults are 96 output tokens, a temperature of 0, and an 8-second inference timeout. **Full analysis** uses `LLM_MODEL` and the multi-agent pipeline. Uploads use the selected mode. In Quick reply, send a numbered question list by itself to answer the list, or type `Answer question 2` to select one.
+
+### LFM3 on Windows
+
+Download the verified LFM3 checkpoint from the [Oracle deployment guide](deploy/oracle/README.md) into `models`. From the checkout root, start an LFM3-compatible llama.cpp build.
+
+    llama-server --model models/LFM3-1.7B-Q4_K_M.gguf --alias lfm3:1.7b-q4_K_M --host 127.0.0.1 --port 18083 --ctx-size 4096 --parallel 1 --reasoning-format deepseek --reasoning-budget 96 --cache-ram 0
+
+For the account-backed FastAPI app, set these values in `backend/.env` and restart the API.
+
+    LLM_PROVIDER=llama.cpp
+    LLM_BASE_URL=http://127.0.0.1:18083
+    LLM_MODEL=lfm3:1.7b-q4_K_M
+    LLM_QUICK_MODEL=lfm3:1.7b-q4_K_M
+    LLM_QUICK_MAX_TOKENS=256
+    LLM_FAST_CHAT=false
+    LLM_MODEL_ONLY=true
+    LLM_QUICK_TIMEOUT_SECONDS=95
+    LLM_ANALYSIS_TIMEOUT_SECONDS=180
+
+With `LLM_MODEL_ONLY=true`, Quick Reply and Analysis use the configured model for each question. Analysis gives the model more time and output space. Reply time depends on the model, hardware, and question length.
 
 ### Bonsai on Windows
 

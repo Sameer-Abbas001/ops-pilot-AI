@@ -33,3 +33,11 @@ async def test_current_settings_show_the_bonsai_runtime(monkeypatch):
 
     assert current["llm_provider"] == "llama.cpp"
     assert current["llm_model"] == "bonsai-2.5-27b"
+
+
+def test_model_key_uses_the_configured_private_api_key():
+    default = Settings(_env_file=None, LLM_PROVIDER="llama.cpp")
+    configured = Settings(_env_file=None, LLM_PROVIDER="llama.cpp", LLM_API_KEY="example-test-key")
+    assert default.llm_client_key == "llama.cpp"
+    assert configured.llm_client_key == "example-test-key"
+    assert "example-test-key" not in repr(configured)

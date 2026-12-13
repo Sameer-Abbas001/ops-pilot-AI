@@ -7,7 +7,7 @@ class ClassificationInput(BaseModel):
 
 class ClassificationOutput(BaseModel):
     service: str = Field(..., description="Primary affected service name")
-    severity: str = Field(..., description="Severity level: P0 | P1 | P2 | P3")
+    severity: str = Field(..., description="Severity level: P0 | P1 | P2 | P3 | unknown")
     incident_type: str = Field(
         ...,
         description="Type: latency | error_rate | outage | degradation | deployment",

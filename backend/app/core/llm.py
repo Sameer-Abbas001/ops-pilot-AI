@@ -15,7 +15,7 @@ def get_llm(
 ) -> ChatOpenAI:
     return ChatOpenAI(
         model=model_name or settings.LLM_MODEL,
-        api_key=settings.LLM_PROVIDER,
+        api_key=settings.llm_client_key,
         base_url=settings.llm_chat_url,
         temperature=settings.LLM_TEMPERATURE if temperature is None else temperature,
         streaming=settings.LLM_STREAMING if streaming is None else streaming,

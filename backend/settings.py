@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     # Self-hosted OpenAI-compatible chat server
     LLM_PROVIDER: Literal["ollama", "llama.cpp"] = "ollama"
     LLM_BASE_URL: str = ""
+    LLM_API_KEY: SecretStr = SecretStr("")
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     LLM_MODEL: str = "qwen2.5:7b"
     LLM_TEMPERATURE: float = 0.0
@@ -23,6 +24,8 @@ class Settings(BaseSettings):
     LLM_QUICK_MAX_TOKENS: int = Field(default=96, gt=0, le=256)
     LLM_QUICK_TEMPERATURE: float = Field(default=0.0, ge=0, le=2)
     LLM_QUICK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
+    LLM_FAST_CHAT: bool = False
+    LLM_MODEL_ONLY: bool = False
 
     # OAuth clients
     GOOGLE_OAUTH_CLIENT_ID: str = ""
@@ -102,6 +105,14 @@ class Settings(BaseSettings):
 
     def can_use_live_evidence(self, user_id: str) -> bool:
         return user_id in {value.strip().lower() for value in self.LIVE_EVIDENCE_USER_IDS.split(",")}
+
+    @property
+    def fast_chat_enabled(self) -> bool:
+        return self.LLM_FAST_CHAT and not self.LLM_MODEL_ONLY
+
+    @property
+    def llm_client_key(self) -> str:
+        return self.LLM_API_KEY.get_secret_value() or self.LLM_PROVIDER
 
     @property
     def llm_chat_url(self) -> str:

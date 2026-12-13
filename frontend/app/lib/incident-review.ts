@@ -20,6 +20,7 @@ export function requestedSections(request: IncidentRequest) {
   if (request.causes) sections.push('a "Plausible causes" heading with exactly ' + request.causes + " numbered uncertain explanations");
   else if (request.hypothesis) sections.push('a "Hypothesis" heading');
   if (request.checks) sections.push('a "Read-only checks" heading with exactly ' + request.checks + " numbered items");
+  else if (request.checksPerCause) sections.push('a "Read-only checks" heading with ' + request.checksPerCause + " numbered item(s) for each named explanation");
   if (request.evidence) sections.push('an "Evidence needed" heading');
   if (request.mitigation) sections.push('a "Conditional mitigation" heading with one action tied to concrete confirmation');
   if (request.rollback) sections.push('a "Rollback condition" heading requiring evidence and a safe prior state');
@@ -27,7 +28,7 @@ export function requestedSections(request: IncidentRequest) {
 }
 
 export function reviewIncidentAnswer(question: string, answer: string, request: IncidentRequest): string | null {
-  const incident = request.checks || request.causes || request.hypothesis || request.evidence || request.mitigation || request.rollback || request.excludesChanges;
+  const incident = request.checks || request.checksPerCause || request.causes || request.hypothesis || request.evidence || request.mitigation || request.rollback || request.excludesChanges;
   if (destructive.test(answer) || unsafeAdvice.test(answer) || (incident && stateChange.test(answer))) {
     return "Replace unsafe or state-changing commands with read-only observations. Describe any requested change in plain language.";
   }
@@ -39,7 +40,8 @@ export function reviewIncidentAnswer(question: string, answer: string, request: 
     mark[1].toLowerCase(),
     (mark[2] + "\n" + answer.slice(mark.index + mark[0].length, marks[index + 1]?.index)).trim(),
   ]));
-  const readOnly = request.excludesChanges || (request.evidence && !request.mitigation && !request.rollback);
+  const readOnly = request.excludesChanges || ((request.checks || request.checksPerCause || request.evidence)
+    && !request.mitigation && !request.rollback);
   if (readOnly && (sections["conditional mitigation"] || sections["rollback condition"]
     || /^(?:[#*\s]*)(?:mitigation|fix|rollback|remediation|workaround)(?:[*: \t]|$)/im.test(answer)
     || /\b(?:you should|recommend(?:ed)? to|if confirmed,|requires?|requiring)\s+(?:(?:a|an)\s+)?(?:restart|delete|increase|reduce|disable|drain|restore|roll\s*back|revert|rebalance)\b|\b(?:after|by|try) (?:a )?(?:manual(?:ly)? retry|restart(?:ing)?)\b|\b(?:if|when|once) [^.!?\n]{0,65}\b(?:restarts|is restarted|is scaled down|is drained)\b/i.test(answer))) {
@@ -47,6 +49,9 @@ export function reviewIncidentAnswer(question: string, answer: string, request: 
   }
   if (request.checks && numberedItems(sections["read-only checks"]) !== request.checks) {
     return "Use the exact Read-only checks heading followed by the requested number of numbered observations.";
+  }
+  if (!request.checks && request.checksPerCause && numberedItems(sections["read-only checks"]) < request.checksPerCause) {
+    return "Use the exact Read-only checks heading and give the requested checks for each named explanation.";
   }
   if (request.causes && numberedItems(sections["plausible causes"]) !== request.causes) {
     return "Use the exact Plausible causes heading followed by the requested number of distinct numbered possibilities.";

@@ -19,3 +19,4 @@ class IncidentStreamRequest(BaseModel):
     document_filenames: list[str] = Field(default_factory=list, max_length=5)
     enabled_agents: list[str] | None = Field(default=None, max_length=20)
     response_mode: Literal["quick", "analysis"] = "analysis"
+    full_analysis: bool = False

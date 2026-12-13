@@ -16,6 +16,12 @@ _NUMBER_WORDS = {
     word: number
     for number, word in enumerate(("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"), 1)
 }
+_CAUSE_COUNT = re.compile(
+    r"\b([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(?:(?:plausible|possible|likely|distinct)\s+)?(?:causes?|hypothes[ie]s|explanations?|mechanisms?)\b",
+    re.IGNORECASE,
+)
+_PER_CAUSE = re.compile(r"\s+(?:(?:for )?each\b|per (?:cause|hypothesis|explanation|mechanism)\b)", re.I)
 _MITIGATION_REQUEST = re.compile(
     r"\b(?:mitigations?|mitigate|next steps|what should we do)\b"
     r"|\b(?:give|include|provide|suggest|recommend)\b[^.!?\n]*\b(?:fix|remediation)\b",
@@ -26,6 +32,7 @@ _MITIGATION_EXCLUDED = re.compile(
     re.IGNORECASE,
 )
 _ITEM_MARKER = re.compile(r"^(?:\d+[.):]\s+|[-*]\s+)")
+_CHECK_LABEL = re.compile(r"^\*\*[^*\n]+\*\*[ \t]*[:–—-][ \t]*")
 _CHECK = re.compile(
     r"^(?:check|verify|review|inspect|compare|confirm|measure|look|read|list|identify|trace|count|"
     r"query|examine|monitor|find|validate|correlate|observe|test|collect|"
@@ -52,14 +59,26 @@ def is_read_only_request(query: str) -> bool:
     return bool(_READ_ONLY_REQUEST.search(query))
 
 
-def requested_check_count(query: str) -> int | None:
-    match = _CHECK_COUNT.search(query)
+def requested_cause_count(query: str) -> int | None:
+    match = _CAUSE_COUNT.search(query)
     if not match:
-        if re.search(r"\b(?:what|which|a) read[- ]only (?:check|observation|comparison)\b", query, re.I):
-            return 1
         return None
     value = match[1].lower()
     return int(value) if value.isdigit() else _NUMBER_WORDS[value]
+
+
+def requested_check_count(query: str) -> int | None:
+    match = _CHECK_COUNT.search(query)
+    if not match:
+        match = re.search(r"\b(what|which|a) read[- ]only (?:check|observation|comparison)\b", query, re.I)
+        if not match:
+            return None
+    value = match[1].lower()
+    count = int(value) if value.isdigit() else _NUMBER_WORDS.get(value, 1)
+    causes = requested_cause_count(query)
+    if _PER_CAUSE.match(query, match.end()):
+        return count * causes if causes else None
+    return count
 
 
 def wants_mitigation(query: str) -> bool:
@@ -76,7 +95,9 @@ def review_read_only_checks(query: str, checks: list[str]) -> list[str]:
     for item in checks:
         check = _clean(item)
         identity = check.rstrip(".").casefold()
-        if identity not in seen and _CHECK.search(check.lstrip("*`")) and not _CHANGE.search(check):
+        action = _CHECK_LABEL.sub("", check).lstrip("*`")
+        starts_with_check = _CHECK.search(check.lstrip("*`")) or _CHECK.search(action)
+        if identity not in seen and starts_with_check and not _CHANGE.search(check):
             accepted.append(check)
             seen.add(identity)
     count = requested_check_count(query)

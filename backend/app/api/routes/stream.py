@@ -19,7 +19,14 @@ from app.db.postgres import get_db
 from app.schemas.chat import ChatCreate, MessageCreate
 from app.schemas.stream import IncidentStreamRequest, StreamEvent
 from app.services.chat_service import ChatService
-from app.services.quick_reply import answer_document_questions, get_quick_reply, select_document_questions
+from app.services.quick_reply import (
+    FAST_CHAT_EVIDENCE_NEEDED,
+    answer_document_questions,
+    get_grounded_quick_reply,
+    get_quick_reply,
+    select_document_questions,
+)
+from app.services.quick_triage import get_job_timing_reply
 from logger import logger
 from settings import settings
 
@@ -42,6 +49,11 @@ async def stream_incident(
     current_user: User | None = Depends(get_optional_user),
 ) -> EventSourceResponse:
     stateless = settings.STATELESS_CHAT
+    model_only = settings.LLM_MODEL_ONLY
+    fast_chat = settings.fast_chat_enabled
+    full_analysis = payload.full_analysis
+    if full_analysis and (stateless or fast_chat or payload.response_mode != "analysis"):
+        raise HTTPException(400, "Full Analysis is available in the full application.")
     if stateless:
         if payload.session_id or payload.document_context or payload.document_filenames:
             raise HTTPException(400, "This demo accepts typed questions without saved sessions or attachments.")
@@ -67,8 +79,9 @@ async def stream_incident(
     if chat_svc and current_user:
         if payload.session_id:
             await chat_svc.get_chat(session_id, user_id=current_user.id)
-            prior = await chat_svc.get_messages(session_id, limit=2 if quick else 20)
-            history_dicts = [{"role": message.role, "content": message.content} for message in prior]
+            if not fast_chat:
+                prior = await chat_svc.get_messages(session_id, limit=2 if quick or (model_only and not full_analysis) else 20)
+                history_dicts = [{"role": message.role, "content": message.content} for message in prior]
         else:
             chat = await chat_svc.create_chat(
                 ChatCreate(title=safe_query[:80] or "Uploaded document"), user_id=current_user.id
@@ -80,11 +93,20 @@ async def stream_incident(
             content = f"{safe_query}\n\n=== Uploaded Document Context ===\n{safe_document_context}"
         await chat_svc.add_message(session_id, MessageCreate(role="user", content=content))
 
-    questions, notice = select_document_questions(safe_query, safe_document_context) if safe_document_context else ([], "")
+    questions, notice = ([], "")
+    if safe_document_context and not full_analysis:
+        questions, notice = select_document_questions(safe_query, safe_document_context)
+
+    job_timing_reply = None
+    if not (model_only or fast_chat or full_analysis or safe_document_context):
+        job_timing_reply = get_job_timing_reply(safe_query)
+    if job_timing_reply and not quick and get_grounded_quick_reply(safe_query) != job_timing_reply:
+        job_timing_reply = None
 
     async def generator():
         yield _stream_event("session", {"session_id": session_id})
         result_data: dict = {}
+        result_event: StreamEvent | None = None
         try:
             if questions or notice:
                 if questions:
@@ -103,12 +125,29 @@ async def stream_incident(
                     "question_results": answers,
                     "is_incident_relevant": False,
                 }
-            elif quick:
+            elif fast_chat:
+                reply = get_grounded_quick_reply(safe_query) if not safe_document_context else None
+                result_data = {
+                    "natural_response": reply or FAST_CHAT_EVIDENCE_NEEDED,
+                    "response_mode": payload.response_mode,
+                    "is_incident_relevant": False,
+                }
+            elif not quick and job_timing_reply:
+                result_data = {
+                    "natural_response": job_timing_reply,
+                    "response_mode": "analysis",
+                    "is_incident_relevant": False,
+                }
+            elif quick or (model_only and not full_analysis):
+                analysis = model_only and payload.response_mode == "analysis"
                 reply = await get_quick_reply(
                     safe_query or "Summarize the uploaded document.", history_dicts,
                     document_context=safe_document_context, require_complete=True,
+                    retry_truncated=not safe_document_context, analysis=analysis,
                 )
-                result_data = {"natural_response": reply, "response_mode": "quick"}
+                result_data = {"natural_response": reply, "response_mode": "analysis" if analysis else "quick"}
+                if analysis:
+                    result_data["is_incident_relevant"] = False
             else:
                 enabled = set(payload.enabled_agents) if payload.enabled_agents is not None else None
                 if safe_document_context and enabled is not None:
@@ -121,12 +160,14 @@ async def stream_incident(
                     document_filenames=payload.document_filenames,
                     enabled_agents=enabled,
                     chat_history=history_dicts,
+                    use_playbooks=not full_analysis,
                     allow_live_evidence=(
                         current_user is not None and settings.can_use_live_evidence(str(current_user.id))
                     ),
                 )) as events:
                     async for event in events:
                         if event.event == "result":
+                            result_event = event
                             result_data = event.data if isinstance(event.data, dict) else {}
                         else:
                             yield {"event": event.event, "data": event.model_dump_json()}
@@ -154,7 +195,7 @@ async def stream_incident(
         except (APIError, ValueError) as exc:
             logger.warning(f"[Stream] Analysis failed ({type(exc).__name__})")
             yield _stream_event("error_event", {
-                "detail": "Analysis could not complete. Try a shorter question or check the model server.",
+                "detail": "The model could not finish the reply. Retry with one question or check the model server.",
                 "code": "ANALYSIS_FAILED",
             })
             return
@@ -166,7 +207,7 @@ async def stream_incident(
             })
             return
 
-        result = StreamEvent(event="result", data=result_data)
+        result = result_event or StreamEvent(event="result", data=result_data)
         yield {"event": result.event, "data": result.model_dump_json()}
         yield _stream_event("done", {"session_id": session_id})
 

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
+from app.core.answer_quality import final_answer, is_document_review, verified_calculations
 from app.core.incident_advice import (
     is_read_only_request,
     qualify_mitigations,
@@ -80,11 +81,15 @@ class IncidentOrchestrator:
         enabled_agents: set[str] | None = None,
         chat_history: list[dict] | None = None,
         allow_live_evidence: bool = True,
+        *,
+        use_playbooks: bool = True,
     ) -> AsyncGenerator[StreamEvent, None]:
         state = IncidentState(query=query, session_id=session_id)
         state.document_context = document_context or ""
         state.document_context_chars = len(state.document_context)
         state.document_filenames = document_filenames or []
+        if not use_playbooks:
+            state.verified_calculations = verified_calculations(query, state.document_context)
         enabled = (DEFAULT_ENABLED_AGENTS if enabled_agents is None else enabled_agents) | REQUIRED_AGENTS
         if not allow_live_evidence:
             enabled -= {"repo_scout", "terraform_scout", "web_searcher"}
@@ -93,7 +98,9 @@ class IncidentOrchestrator:
         deadline = asyncio.get_running_loop().time() + settings.LLM_ANALYSIS_TIMEOUT_SECONDS
         last_step = None
 
-        async with aclosing(self._run_steps(state, enabled, chat_history or [], allow_live_evidence)) as steps:
+        async with aclosing(
+            self._run_steps(state, enabled, chat_history or [], allow_live_evidence, use_playbooks=use_playbooks)
+        ) as steps:
             while True:
                 try:
                     async with asyncio.timeout_at(deadline) as budget:
@@ -115,9 +122,9 @@ class IncidentOrchestrator:
         # Import after the agent and service packages have finished initializing.
         from app.services.quick_reply import get_grounded_quick_reply
 
-        fallback = get_grounded_quick_reply(query) if not state.root_cause else None
+        fallback = get_grounded_quick_reply(query) if use_playbooks and not state.root_cause else None
         findings = fallback or render_incident_findings(state, read_only=is_read_only_request(query))
-        state.natural_response = f"{detail}\n\n{findings}"
+        state.natural_response = final_answer(f"{detail}\n\n{findings}", state.verified_calculations)
         state.is_incident_relevant = bool(state.classification or state.root_cause)
         yield StreamEvent(
             event="step",
@@ -129,7 +136,8 @@ class IncidentOrchestrator:
         yield self._result_event(state, timed_out=True)
 
     async def _run_steps(
-        self, state: IncidentState, enabled_agents: set[str], chat_history: list[dict], allow_live_evidence: bool = True
+        self, state: IncidentState, enabled_agents: set[str], chat_history: list[dict],
+        allow_live_evidence: bool = True, *, use_playbooks: bool = True,
     ) -> AsyncGenerator[StreamEvent, None]:
         from app.services.quick_reply import get_grounded_quick_reply
         from app.services.quick_triage import (
@@ -141,7 +149,7 @@ class IncidentOrchestrator:
 
         query = state.query
         compacted_history = compact_history(chat_history)
-        grounded = get_grounded_quick_reply(query) if not state.document_context else None
+        grounded = get_grounded_quick_reply(query) if use_playbooks and not state.document_context else None
         rollout = get_rollout_plan(query) if grounded else None
         storage = get_storage_plan(query) if grounded else None
         gateway = get_gateway_plan(query) if grounded else None
@@ -151,6 +159,8 @@ class IncidentOrchestrator:
         )
         read_only = is_read_only_request(query)
         state.rollback_condition = requested_rollback_condition(query)
+        actions_requested = wants_mitigation(query) or bool(state.rollback_condition)
+        review_checks = read_only or (not use_playbooks and not actions_requested)
 
         yield StreamEvent(
             event="step",
@@ -244,53 +254,60 @@ class IncidentOrchestrator:
                 f"{state.document_context}"
             )
 
-        yield StreamEvent(
-            event="step",
-            agent="classifier",
-            step="classify",
-            status="running",
-            data={
-                "message": "Classifying incident",
-                "description": "Uses an LLM to extract service name, severity (P0-P3), incident type, affected components, and confidence score from the raw query.",
-                "input": effective_query[:300],
-            },
-        )
-        try:
-            out = await self._classifier.run(ClassificationInput(query=effective_query))
-            state.service = out.service
-            state.severity = out.severity
-            state.incident_type = out.incident_type
-            state.affected_components = out.affected_components
-            state.trigger_event = out.trigger_event
-            state.classification = out.model_dump()
-            state.completed_steps.append("classify")
+        document_review = not use_playbooks and is_document_review(query, state.document_context)
+        if document_review:
+            yield StreamEvent(
+                event="step", agent="classifier", step="classify", status="skipped",
+                data={"message": "Answering a question about the uploaded document."},
+            )
+        else:
             yield StreamEvent(
                 event="step",
                 agent="classifier",
                 step="classify",
-                status="complete",
+                status="running",
                 data={
-                    **state.classification,
-                    "description": "Incident classified — severity, service, and type identified for downstream agents.",
+                    "message": "Classifying incident",
+                    "description": "Uses an LLM to extract service name, severity (P0-P3), incident type, affected components, and confidence score from the raw query.",
                     "input": effective_query[:300],
-                    "output": f"Service: {out.service} | Severity: {out.severity} | Type: {out.incident_type}",
-                    "completed_steps": list(state.completed_steps),
                 },
             )
-        except Exception as exc:
-            logger.error(f"[Orchestrator] Classifier: {exc}")
-            state.errors.append(str(exc))
-            yield StreamEvent(
-                event="step",
-                agent="classifier",
-                step="classify",
-                status="error",
-                data={
-                    "error": str(exc),
-                    "input": effective_query[:300],
-                    "description": "Classifier failed — could not extract service, severity, or incident type.",
-                },
-            )
+            try:
+                out = await self._classifier.run(ClassificationInput(query=effective_query))
+                state.service = out.service
+                state.severity = out.severity
+                state.incident_type = out.incident_type
+                state.affected_components = out.affected_components
+                state.trigger_event = out.trigger_event
+                state.classification = out.model_dump()
+                state.completed_steps.append("classify")
+                yield StreamEvent(
+                    event="step",
+                    agent="classifier",
+                    step="classify",
+                    status="complete",
+                    data={
+                        **state.classification,
+                        "description": "Incident classified — severity, service, and type identified for downstream agents.",
+                        "input": effective_query[:300],
+                        "output": f"Service: {out.service} | Severity: {out.severity} | Type: {out.incident_type}",
+                        "completed_steps": list(state.completed_steps),
+                    },
+                )
+            except Exception as exc:
+                logger.error(f"[Orchestrator] Classifier: {exc}")
+                state.errors.append(str(exc))
+                yield StreamEvent(
+                    event="step",
+                    agent="classifier",
+                    step="classify",
+                    status="error",
+                    data={
+                        "error": str(exc),
+                        "input": effective_query[:300],
+                        "description": "Classifier failed — could not extract service, severity, or incident type.",
+                    },
+                )
 
         is_incident_query = bool(grounded) or bool(
             state.service
@@ -324,9 +341,15 @@ class IncidentOrchestrator:
                         web_citations=[],
                         is_incident_query=False,
                         analysis_context="",
+                        document_evidence=state.document_context,
+                        verified_calculations=state.verified_calculations,
                     )
                 )
-                state.natural_response = conv_out.natural_response
+                state.natural_response = final_answer(
+                    conv_out.natural_response,
+                    state.verified_calculations,
+                    document_review=document_review,
+                )
                 state.is_incident_relevant = False
                 state.conversation_summary = conv_out.summary_for_history
                 state.completed_steps.append("natural_response")
@@ -348,9 +371,9 @@ class IncidentOrchestrator:
             except Exception as exc:
                 logger.error(f"[Orchestrator] Conversationalist (off-topic): {exc}")
                 state.errors.append(str(exc))
-                state.natural_response = (
-                    "I'm here to help with incident analysis. "
-                    "Could you describe a production incident or system issue?"
+                state.natural_response = final_answer(
+                    "The answer could not be completed. Try asking for one item at a time.",
+                    state.verified_calculations,
                 )
                 state.is_incident_relevant = False
                 yield StreamEvent(
@@ -670,10 +693,6 @@ class IncidentOrchestrator:
             )
 
         web_context = "No supplementary web intelligence available."
-        if state.document_context:
-            web_context = (
-                f"{web_context}\n\n=== Uploaded Document Evidence ===\n{state.document_context}"
-            )
 
         if state.repo_scout_summary:
             web_context = (
@@ -778,6 +797,8 @@ class IncidentOrchestrator:
                         service_name=state.service or "unknown",
                     )
                 )
+                if analyst_out.timed_out:
+                    raise TimeoutError(analyst_out.result)
                 state.ops_analyst_result = analyst_out.result
                 state.ops_analyst_tools_used = analyst_out.tools_used
                 if analyst_out.result:
@@ -997,7 +1018,7 @@ class IncidentOrchestrator:
             state.remediation_steps = [s.action for s in out.immediate_actions]
             state.mitigation_steps = [s.action for s in out.mitigation_steps]
             state.rollback_steps = [s.action for s in out.rollback_steps]
-            if read_only:
+            if review_checks:
                 state.remediation_steps = review_read_only_checks(query, state.remediation_steps)
                 state.mitigation_steps = (
                     qualify_mitigations(state.mitigation_steps)[:1] if wants_mitigation(query) else []
@@ -1005,6 +1026,8 @@ class IncidentOrchestrator:
                 state.rollback_steps = (
                     qualify_mitigations(state.rollback_steps) if state.rollback_condition else []
                 )
+            if not use_playbooks and not state.rollback_condition:
+                state.rollback_steps = []
             state.escalation_paths = [ep.model_dump() for ep in out.escalation_paths]
             state.runbook_references = out.runbook_references
             state.completed_steps.append("remediation")
@@ -1014,7 +1037,7 @@ class IncidentOrchestrator:
                 step="remediation",
                 status="complete",
                 data={
-                    **(out.model_dump() if not read_only else {}),
+                    **(out.model_dump() if use_playbooks and not review_checks else {}),
                     "description": "Remediation plan complete — immediate actions, rollback steps, and escalation paths generated.",
                     "input": f"Root cause: {state.root_cause or 'Unknown'} | Service: {state.service} | Severity: {state.severity}",
                     "output": f"{len(state.remediation_steps)} immediate actions | {len(state.rollback_steps)} rollback steps",
@@ -1037,7 +1060,7 @@ class IncidentOrchestrator:
                 },
             )
 
-        if read_only:
+        if read_only and use_playbooks:
             state.natural_response = render_incident_findings(state, read_only=True)
             state.conversation_summary = state.root_cause or "Cause unconfirmed."
             state.completed_steps.append("natural_response")
@@ -1084,18 +1107,30 @@ class IncidentOrchestrator:
             "deployment_version": state.deployment_version,
         }
 
+        analysis_context = ""
+        if not state.verified_calculations:
+            analysis_context = build_analysis_context(state)
+            if not use_playbooks:
+                analysis_context = analysis_context[:1600]
+
         try:
             conv_out = await self._conversationalist.run(
                 ConversationalistInput(
                     query=query,
                     history=compacted_history,
-                    incident_structured=incident_structured,
+                    incident_structured=incident_structured if not state.verified_calculations else None,
                     web_citations=state.web_citations,
                     is_incident_query=True,
-                    analysis_context=build_analysis_context(state),
+                    analysis_context=analysis_context,
+                    document_evidence=state.document_context,
+                    verified_calculations=state.verified_calculations,
                 )
             )
-            state.natural_response = conv_out.natural_response.strip()
+            state.natural_response = final_answer(
+                conv_out.natural_response,
+                state.verified_calculations,
+                keep_actions=use_playbooks or actions_requested,
+            )
             if not state.natural_response:
                 raise ValueError("Conversationalist returned an empty response.")
             state.is_incident_relevant = conv_out.is_incident_relevant
@@ -1119,7 +1154,10 @@ class IncidentOrchestrator:
         except Exception as exc:
             logger.error(f"[Orchestrator] Conversationalist: {exc}")
             state.errors.append(str(exc))
-            state.natural_response = grounded or render_incident_findings(state)
+            state.natural_response = final_answer(
+                grounded or render_incident_findings(state, read_only=review_checks),
+                state.verified_calculations,
+            )
             yield StreamEvent(
                 event="step",
                 agent="conversationalist",

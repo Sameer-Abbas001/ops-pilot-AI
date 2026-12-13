@@ -12,6 +12,9 @@ export interface RuntimeSettings {
   guest_analysis_enabled?: boolean;
   stateless_chat?: boolean;
   stateless_analysis_enabled?: boolean;
+  fast_chat?: boolean;
+  model_only?: boolean;
+  analysis_timeout_seconds?: number;
   chat_auth_required?: boolean;
   chat_account?: { email: string } | null;
   chat_registration_enabled?: boolean;
@@ -263,6 +266,7 @@ export async function uploadDocuments(
 }
 
 export type ChatResponseMode = "quick" | "analysis";
+export const fastChatTimeoutMs = { quick: 5_000, analysis: 10_000 } as const;
 
 export async function askDemoQuestion(
   query: string,
@@ -294,9 +298,18 @@ export function streamIncident(
   responseMode: ChatResponseMode = "analysis",
   sendAuth = true,
   includeChatSession = false,
+  fastChat = false,
+  fullAnalysis = false,
+  analysisTimeoutSeconds?: number,
 ): () => void {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort("Analysis connection timed out."), 150_000);
+  const fullTimeoutMs = (analysisTimeoutSeconds ?? 180) * 1_000 + 15_000;
+  const timeoutMs = fastChat ? fastChatTimeoutMs[responseMode]
+    : fullAnalysis ? fullTimeoutMs : 190_000;
+  const timeoutMessage = fastChat
+    ? "A verified reply was unavailable within the time limit."
+    : "Analysis connection timed out.";
+  const timeout = setTimeout(() => controller.abort(timeoutMessage), timeoutMs);
 
   async function readEvents() {
     if (isChatOnlyEnabled()) {
@@ -328,6 +341,7 @@ export function streamIncident(
         document_filenames: attachmentFilenames ?? [],
         enabled_agents: enabledAgents,
         response_mode: responseMode,
+        ...(fullAnalysis ? { full_analysis: true } : {}),
       }),
     });
     if (!response.ok) await handleResponse(response);

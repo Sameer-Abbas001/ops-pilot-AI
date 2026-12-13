@@ -39,7 +39,9 @@ async def test_quick_stream_uses_one_reply_and_never_starts_full_analysis(
     )
     events = [event async for event in response.body_iterator]
 
-    answer.assert_awaited_once_with("Hello", [], document_context="", require_complete=True)
+    answer.assert_awaited_once_with(
+        "Hello", [], document_context="", require_complete=True, retry_truncated=True, analysis=False
+    )
     chat.get_messages.assert_not_called()
     assert events[1]["event"] == expected_event
     if failure:
@@ -167,6 +169,52 @@ async def test_quick_document_context_goes_to_one_bounded_model_call(monkeypatch
     assert json.loads(content) == {
         "request": "When did the service restart?", "uploaded_text": "The service restarted at 10:00."
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["quick", "analysis"])
+async def test_stream_answers_queue_time_vs_execution_without_inference(monkeypatch, mode):
+    query = (
+        "After a release, large CSV exports are taking five minutes instead of 30 seconds. "
+        "Small exports are still fast, and database query times haven't changed. "
+        "Give two plausible causes and one read-only check for each. How would you tell whether large "
+        "exports spend extra time waiting for a worker or actually running on one?"
+    )
+    monkeypatch.setattr(stream.settings, "ALLOW_GUEST_ANALYSIS", True)
+    monkeypatch.setattr(stream, "apply_guardrails", lambda value, **kwargs: value)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("An explicit queue-versus-execution question needs no model call")
+
+    monkeypatch.setattr(quick_reply, "get_llm", unexpected)
+    monkeypatch.setattr(stream, "IncidentOrchestrator", unexpected)
+    response = await stream.stream_incident(
+        IncidentStreamRequest(query=query, response_mode=mode), db=None, current_user=None
+    )
+    events = [event async for event in response.body_iterator]
+
+    assert [event["event"] for event in events] == ["session", "result", "done"]
+    result = json.loads(events[1]["data"])["data"]
+    assert result["response_mode"] == mode
+    assert "queued-to-started" in result["natural_response"]
+    assert "started-to-finished" in result["natural_response"]
+
+
+@pytest.mark.asyncio
+async def test_lfm3_retries_a_truncated_quick_reply_once(monkeypatch):
+    invoke = AsyncMock(side_effect=[
+        SimpleNamespace(content="The difference is", response_metadata={"finish_reason": "length"}),
+        SimpleNamespace(content="Latency measures the time a request takes."),
+    ])
+    model = SimpleNamespace(bind=lambda **options: SimpleNamespace(ainvoke=invoke))
+    monkeypatch.setattr(quick_reply, "get_llm", lambda **kwargs: model)
+    monkeypatch.setattr(quick_reply.settings, "LLM_QUICK_MODEL", "lfm3:1.7b-q4_K_M")
+
+    reply = await quick_reply.get_quick_reply("What is latency?", [], require_complete=True, retry_truncated=True)
+
+    assert reply == "Latency measures the time a request takes."
+    assert invoke.await_count == 2
+    assert "at most 60 words" in invoke.await_args.args[0][0][1]
 
 
 @pytest.mark.asyncio
@@ -380,3 +428,154 @@ async def test_batch_keeps_incomplete_checks_marked_for_follow_up(monkeypatch):
     ], mode="analysis")
     assert results[0]["status"] == "needs_follow_up"
     assert invoke.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["quick", "analysis"])
+async def test_fast_chat_answers_supported_pattern_and_requests_evidence_for_unknown(monkeypatch, mode):
+    monkeypatch.setattr(stream.settings, "ALLOW_GUEST_ANALYSIS", True)
+    monkeypatch.setattr(stream.settings, "LLM_FAST_CHAT", True)
+    monkeypatch.setattr(stream, "apply_guardrails", lambda value, **kwargs: value)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Fast chat should use a checked answer or request evidence without model inference")
+
+    monkeypatch.setattr(stream, "get_quick_reply", unexpected)
+    monkeypatch.setattr(stream, "IncidentOrchestrator", unexpected)
+    for query, expected in [
+        (
+            "After an API gateway update, one customer starts getting HTTP 429 errors. "
+            "Their request rate stayed flat, and other customers are unaffected. "
+            "Give two plausible causes and one read-only check for each. How would you tell whether "
+            "their rate limit was lowered or their requests are being counted together with another customer's?",
+            ("customer-specific limit", "effective limit, window, and policy", "same key"),
+        ),
+        ("The new release is acting oddly. Tell me what broke.", ("don’t have a verified answer",)),
+    ]:
+        response = await stream.stream_incident(
+            IncidentStreamRequest(query=query, response_mode=mode), db=None, current_user=None
+        )
+        events = [event async for event in response.body_iterator]
+        assert [event["event"] for event in events] == ["session", "result", "done"]
+        result = json.loads(events[1]["data"])["data"]
+        assert result["response_mode"] == mode
+        assert all(fragment in result["natural_response"] for fragment in expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["quick", "analysis"])
+@pytest.mark.parametrize("known_incident", [False, True])
+async def test_model_only_stream_uses_the_model_in_both_modes(monkeypatch, mode, known_incident):
+    query = (
+        "Pods report OOMKilled. The memory limit dropped from 1 Gi to 512 Mi. Give two checks."
+        if known_incident else
+        "I'd sharpen the second check by comparing expired cache misses with database calls for the same requests."
+    )
+    monkeypatch.setattr(stream.settings, "LLM_MODEL_ONLY", False)
+    assert bool(quick_reply.get_grounded_quick_reply(query)) == known_incident
+    monkeypatch.setattr(stream.settings, "LLM_MODEL_ONLY", True)
+    monkeypatch.setattr(stream.settings, "LLM_FAST_CHAT", True)
+    monkeypatch.setattr(stream.settings, "ALLOW_GUEST_ANALYSIS", True)
+    monkeypatch.setattr(stream, "apply_guardrails", lambda value, **kwargs: value)
+    expected = (
+        "Compare peak memory and termination events for the same container."
+        if known_incident else
+        "This check links expired entries to database calls at request level."
+    )
+    runner = AsyncMock(return_value=SimpleNamespace(content=expected))
+    monkeypatch.setattr(
+        quick_reply, "get_llm",
+        lambda **kwargs: SimpleNamespace(bind=lambda **options: SimpleNamespace(ainvoke=runner)),
+    )
+
+    def unexpected_orchestration():
+        pytest.fail("Model-only Analysis should use the direct reply path")
+
+    monkeypatch.setattr(stream, "IncidentOrchestrator", unexpected_orchestration)
+    response = await stream.stream_incident(
+        IncidentStreamRequest(query=query, response_mode=mode), db=None, current_user=None
+    )
+    events = [event async for event in response.body_iterator]
+    assert events[-1]["event"] == "done"
+    result = json.loads(events[1]["data"])["data"]
+    assert result["natural_response"] == expected
+    assert result["response_mode"] == mode
+    runner.assert_awaited_once()
+    assert runner.await_args.args[0][-1] == ("user", query)
+
+
+@pytest.mark.asyncio
+async def test_model_only_retries_incomplete_checks_using_the_same_question(monkeypatch):
+    monkeypatch.setattr(quick_reply.settings, "LLM_MODEL_ONLY", True)
+    query = "Jobs finish late. Give two read-only checks."
+    answer = (
+        "**Read-only checks**\n\n"
+        "1. Compare job enqueue and start times. A longer gap supports queueing.\n"
+        "2. Compare start and finish times. A longer gap supports slower execution."
+    )
+    invoke = AsyncMock(side_effect=[
+        SimpleNamespace(content="**Read-only checks**\n1. Compare job enqueue and start times."),
+        SimpleNamespace(content=answer),
+    ])
+    monkeypatch.setattr(
+        quick_reply, "get_llm",
+        lambda **kwargs: SimpleNamespace(bind=lambda **options: SimpleNamespace(ainvoke=invoke)),
+    )
+    assert await quick_reply.get_quick_reply(query, [], require_complete=True) == answer
+    assert invoke.await_count == 2
+    assert all(call.args[0][-1] == ("user", query) for call in invoke.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_explicit_full_analysis_runs_agents_in_model_only_mode(monkeypatch):
+    monkeypatch.setattr(stream.settings, "LLM_MODEL_ONLY", True)
+    monkeypatch.setattr(stream.settings, "ALLOW_GUEST_ANALYSIS", True)
+    monkeypatch.setattr(stream, "apply_guardrails", lambda text, **kwargs: text)
+    selected = {}
+
+    class Orchestrator:
+        async def run_with_stream(self, query, session_id, **kwargs):
+            selected.update(kwargs)
+            yield stream.StreamEvent(
+                event="result", agent="orchestrator", status="complete",
+                data={"natural_response": "Agent report."},
+            )
+
+    monkeypatch.setattr(stream, "IncidentOrchestrator", Orchestrator)
+    reply = AsyncMock(side_effect=AssertionError("Full mode must use the agents"))
+    monkeypatch.setattr(stream, "get_quick_reply", reply)
+    request = IncidentStreamRequest(
+        query="Explain the incident in the attached report.",
+        document_context="Questions\n\n1. Why did checkout fail?\n\n2. When did it start?",
+        document_filenames=["report.txt"],
+        enabled_agents=["ops_analyst"],
+        response_mode="analysis",
+        full_analysis=True,
+    )
+    response = await stream.stream_incident(request, db=None, current_user=None)
+    events = [event async for event in response.body_iterator]
+    assert events[-1]["event"] == "done"
+    result = json.loads(events[1]["data"])
+    assert result["data"]["natural_response"] == "Agent report."
+    assert result["agent"] == "orchestrator" and result["status"] == "complete"
+    assert selected["document_context"] == request.document_context
+    assert selected["enabled_agents"] == {"document_processor", "ops_analyst"}
+    assert not selected["use_playbooks"]
+    reply.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_exact_bullet_format_gets_a_bounded_retry(monkeypatch):
+    monkeypatch.setattr(quick_reply.settings, "LLM_MODEL_ONLY", True)
+    good = "- Latency is time per operation.\n- Throughput is operations per second."
+    runner = AsyncMock(side_effect=[
+        SimpleNamespace(content=good + "\n\nLet me know if you have questions."),
+        SimpleNamespace(content=good),
+    ])
+    monkeypatch.setattr(
+        quick_reply, "get_llm",
+        lambda **kwargs: SimpleNamespace(bind=lambda **options: SimpleNamespace(ainvoke=runner)),
+    )
+    result = await quick_reply.get_quick_reply("Give exactly two short bullets about latency and throughput.", [])
+    assert result == good
+    assert runner.await_count == 2

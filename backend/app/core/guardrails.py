@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.core.project_identity import PUBLIC_DEVELOPER_NAME
 from logger import logger
 from settings import settings
 
@@ -131,6 +132,16 @@ def scrub_pii(text: str) -> str:
         language="en",
     )
 
+    public_names = [match.span() for match in PUBLIC_DEVELOPER_NAME.finditer(text)]
+    # Preserve public project attribution and the technical abbreviation TTL.
+    results = [
+        result for result in results
+        if result.entity_type != "PERSON"
+        or (
+            not re.fullmatch(r"(?:cache[ \t]+)?TTL", text[result.start:result.end], re.IGNORECASE)
+            and not any(start <= result.start and result.end <= end for start, end in public_names)
+        )
+    ]
     if not results:
         return text
 

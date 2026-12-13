@@ -31,18 +31,20 @@ system: |
   ## Instructions
   1. Identify the PRIMARY affected service — the one the engineer is reporting
      about, not a dependency. If ambiguous, choose the closest match.
-  2. Assign the most appropriate severity level based on user impact.
+  2. Use unknown severity when impact is missing. A guide, plan, general question, or
+     example with no reported symptoms has service unknown, severity unknown, incident_type general,
+     and confidence 0. Words like "deploy", "production", or "health" alone do not establish an incident.
   3. List ALL affected_components — services, databases, caches, queues — that
      are explicitly mentioned or strongly implied.
-  4. If there is a clear trigger (e.g. "after the deployment", "after config
-     change"), populate trigger_event.
+  4. Record a reported change that precedes the symptoms as a possible trigger.
+     A nearby change does not by itself establish the cause.
   5. confidence must reflect your certainty (0.0 – 1.0). If the report is
      vague, lower your confidence and note what is ambiguous.
   6. Never guess a service name — use exactly what the engineer wrote or a
      normalised slug form (e.g. "checkout-service").
 
 user_template: |
-  Classify the following production incident report:
+  Classify the incident described in the following request and source material, if one is reported.
 
   ---
   {query}

@@ -7,6 +7,7 @@ from decimal import Decimal
 from app.core.incident_advice import (
     is_read_only_request,
     qualify_mitigations,
+    requested_cause_count,
     requested_check_count,
     review_read_only_checks,
     wants_mitigation,
@@ -146,14 +147,17 @@ _ONE_LOAD_BALANCER = re.compile(
     re.IGNORECASE,
 )
 _TRIAGE_LABEL = (
-    r"(?:leading |likely )?hypothesis|(?:possible |likely )?causes?|evidence|(?:read[- ]only )?checks?(?: [1-9][0-9]*)?"
+    r"(?:leading |likely )?hypothesis|(?:plausible |possible |likely )?causes?|evidence|(?:read[- ]only )?checks?(?: [1-9][0-9]*)?"
     r"|mitigation(?: \([^*\n()]{1,55}\))?|rollback(?: (?:trigger|condition|criteria))?"
 )
 _TRIAGE_SECTION = re.compile(
     rf"(?<![\w*])(?:\*\*(?P<bold>{_TRIAGE_LABEL}):?\*\*:?"
-    rf"|(?P<plain>{_TRIAGE_LABEL})[ \t]*:)[ \t]*",
-    re.IGNORECASE,
+    rf"|(?P<plain>{_TRIAGE_LABEL})[ \t]*:"
+    rf"|^[ \t]*#{{1,6}}[ \t]+(?P<markdown>{_TRIAGE_LABEL})[ \t]*:?(?=\r?$))[ \t]*",
+    re.IGNORECASE | re.MULTILINE,
 )
+_CHECK_LIST_ITEM = re.compile(r"(?m)^[ \t]*(?:\d+[.)]|[-*])[ \t]+")
+_NUMBERED_CHECK_ITEM = re.compile(r"(?m)^[ \t]*\d+[.)][ \t]+")
 
 
 def _queue_reply(query: str) -> str | None:
@@ -428,6 +432,103 @@ def _missing_metrics_reply(query: str) -> str | None:
     )
 
 
+def _asks_for_two_read_only_checks(query: str) -> bool:
+    return (
+        is_read_only_request(query)
+        and requested_cause_count(query) == 2
+        and requested_check_count(query) == 2
+        and not wants_mitigation(query)
+        and not _ASK_ROLLBACK.search(query)
+        and not re.search(r"\b(?:commands?|translate|what evidence|evidence needed)\b", query, re.I)
+    )
+
+
+def get_job_timing_reply(query: str) -> str | None:
+    if (
+        not _asks_for_two_read_only_checks(query)
+        or not re.search(r"\b(?:jobs?|exports?|tasks?)\b", query, re.I)
+        or not re.search(r"\b(?:queue time|queue wait|time in (?:the )?queue|wait(?:ing)? for (?:a |the )?worker)\b", query, re.I)
+        or not re.search(r"\b(?:execution time|processing time|runtime|running on (?:a |the )?(?:worker|one))\b", query, re.I)
+    ):
+        return None
+    return (
+        "**Plausible causes**\n\n"
+        "1. Jobs wait longer for a free worker.\n"
+        "2. Jobs take longer to process once a worker starts them.\n\n"
+        "**Read-only checks**\n\n"
+        "1. Compare queued-to-started times for similarly sized jobs using job IDs in existing logs or traces. "
+        "A longer interval points to queueing.\n"
+        "2. Compare started-to-finished times for those same jobs. A longer interval points to slower execution. "
+        "Both delays can contribute."
+    )
+
+
+_COMPARISON_PLANS = (
+    (
+        (
+            r"\b429\b",
+            r"\b(?:gateway|proxy|rate limit)\b",
+            r"\b(?:limit|quota)\b",
+            r"\b(?:counter|bucket)s?\b|\bcount\w* [^.!?]{0,48}\btogether\b",
+        ),
+        (
+            "A lower customer-specific limit or a different rate-limit window now applies.",
+            "Requests from multiple customers increment the same counter.",
+        ),
+        (
+            "Compare the effective limit, window, and policy for the affected customer before and after the update. "
+            "A lower allowance at the same traffic explains earlier throttling.",
+            "Match gateway request IDs to the rate-limit counter key using existing logs or traces. "
+            "Requests from distinct customers incrementing the same key support a shared counter.",
+        ),
+    ),
+    (
+        (
+            r"\b503\b", r"\b(?:rolling|rollout|deploy\w*)\b",
+            r"\b(?:terminat\w*|shut(?:ting)? down|drain\w*)\b",
+            r"\b(?:not ready|unready|readiness|weren[’']t ready)\b",
+        ),
+        (
+            "Traffic could still be reaching old pods during shutdown.",
+            "Traffic could be reaching new pods before they are ready.",
+        ),
+        (
+            "Match each 503 to its upstream pod in ingress logs and compare the request time with old-pod termination events.",
+            "Match 503s routed to new pods with their first Ready event. Requests that arrived earlier support premature routing.",
+        ),
+    ),
+    (
+        (
+            r"\bduplicat\w*\b", r"\b(?:emails?|messages?)\b",
+            r"\bredeliver\w*\b", r"\bpublish\w*\b",
+        ),
+        (
+            "The broker may have redelivered a message after the first email was sent.",
+            "The producer may have published more than once for the same order or event.",
+        ),
+        (
+            "Match the order or event ID to one successful publish and repeated deliveries of the same message ID. "
+            "Compare the first email send time with its acknowledgment.",
+            "Group successful producer publishes by order or event ID. Two publishes that led to emails support "
+            "double-publishing, even if the message IDs differ.",
+        ),
+    ),
+)
+
+
+def _comparison_replies(query: str) -> list[str]:
+    if not _asks_for_two_read_only_checks(query):
+        return []
+    replies = []
+    for signals, causes, checks in _COMPARISON_PLANS:
+        if all(re.search(signal, query, re.I) for signal in signals):
+            replies.append(
+                f"**Plausible causes**\n\n1. {causes[0]}\n2. {causes[1]}\n\n"
+                f"**Read-only checks**\n\n1. {checks[0]}\n2. {checks[1]}"
+            )
+    return replies
+
+
 def matching_triage_replies(query: str) -> list[str]:
     if not _TRIAGE_REQUEST.search(query):
         return []
@@ -436,6 +537,7 @@ def matching_triage_replies(query: str) -> list[str]:
     storage = get_storage_plan(query)
     gateway = get_gateway_plan(query)
     candidates = (
+        get_job_timing_reply(query),
         _queue_reply(query),
         _disk_reply(query),
         storage.reply() if storage else None,
@@ -446,11 +548,22 @@ def matching_triage_replies(query: str) -> list[str]:
         _namespace_dns_reply(query),
         _missing_metrics_reply(query),
     )
-    return [reply for reply in candidates if reply is not None]
+    return [reply for reply in candidates if reply is not None] + _comparison_replies(query)
+
+
+def _check_list_items(body: str) -> list[str]:
+    items = list(_NUMBERED_CHECK_ITEM.finditer(body)) or list(_CHECK_LIST_ITEM.finditer(body))
+    if not items:
+        return re.split(r"\n+|(?<=[.!?])[ \t]+", body)
+    return [
+        " ".join(body[item.end():items[index + 1].start() if index + 1 < len(items) else len(body)].split())
+        for index, item in enumerate(items)
+    ]
 
 
 def _review_model_checks(reply: str, query: str, sections: list[re.Match[str]], labels: list[str]) -> str:
     hypothesis = ""
+    hypothesis_heading = "Hypothesis"
     checks: list[str] = []
     mitigations: list[str] = []
     for index, (section, label) in enumerate(zip(sections, labels)):
@@ -458,13 +571,21 @@ def _review_model_checks(reply: str, query: str, sections: list[re.Match[str]], 
         body = reply[section.end():end].strip()
         if "hypothesis" in label or "cause" in label:
             hypothesis = body
+            if "cause" in label and (requested_cause_count(query) or 0) > 1:
+                hypothesis_heading = "Plausible causes"
         elif re.search(r"\bchecks?\b", label):
-            checks.extend(re.split(r"\n+|(?<=[.!?])[ \t]+", body))
+            checks.extend(_check_list_items(body))
         elif label.startswith("mitigation"):
             mitigations.append(body)
 
+    if not checks and _NUMBERED_CHECK_ITEM.match(reply):
+        checks = _check_list_items(reply[:sections[0].start()] if sections else reply)
+
     accepted = review_read_only_checks(query, checks)
-    result = [f"**Hypothesis** {hypothesis}"] if hypothesis else []
+    result = []
+    if hypothesis:
+        separator = "\n\n" if hypothesis_heading == "Plausible causes" else " "
+        result.append(f"**{hypothesis_heading}**{separator}{hypothesis}")
     if accepted:
         numbered = "\n".join(f"{index}. {check}" for index, check in enumerate(accepted, 1))
         result.append(f"**Read-only checks**\n\n{numbered}")
@@ -487,7 +608,7 @@ def format_triage_reply(reply: str, query: str) -> str:
         return reply
 
     sections = list(_TRIAGE_SECTION.finditer(reply))
-    labels = [(section["bold"] or section["plain"]).lower() for section in sections]
+    labels = [(section["bold"] or section["plain"] or section["markdown"]).lower() for section in sections]
     if is_read_only_request(query):
         return _review_model_checks(reply, query, sections, labels)
     if "```" in reply:

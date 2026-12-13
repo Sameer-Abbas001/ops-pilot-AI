@@ -18,6 +18,39 @@ const rollbackWhenIsolated = "Consider rollback if failures are isolated to the 
 
 type FixedPlaybook = { signals: readonly RegExp[]; plan: Plan };
 
+const comparisonPlaybooks: readonly FixedPlaybook[] = [
+  {
+    signals: [/\b429\b/i, /\b(?:gateway|proxy|rate limit)\b/i, /\b(?:limit|quota)\b/i, /\b(?:counter|bucket)s?\b|\bcount\w* [^.!?]{0,48}\btogether\b/i],
+    plan: {
+      causes: ["A lower customer-specific limit or a different rate-limit window now applies.", "Requests from multiple customers increment the same counter."],
+      checks: [
+        "Compare the effective limit, window, and policy for the affected customer before and after the update. A lower allowance at the same traffic explains earlier throttling.",
+        "Match gateway request IDs to the rate-limit counter key using existing logs or traces. Requests from distinct customers incrementing the same key support a shared counter.",
+      ],
+    },
+  },
+  {
+    signals: [/\b503\b/i, /\b(?:rolling|rollout|deploy\w*)\b/i, /\b(?:terminat\w*|shut(?:ting)? down|drain\w*)\b/i, /\b(?:not ready|unready|readiness|weren[’']t ready)\b/i],
+    plan: {
+      causes: ["Traffic could still be reaching old pods during shutdown.", "Traffic could be reaching new pods before they are ready."],
+      checks: [
+        "Match each 503 to its upstream pod in ingress logs and compare the request time with old-pod termination events.",
+        "Match 503s routed to new pods with their first Ready event. Requests that arrived earlier support premature routing.",
+      ],
+    },
+  },
+  {
+    signals: [/\bduplicat\w*\b/i, /\b(?:emails?|messages?)\b/i, /\bredeliver\w*\b/i, /\bpublish\w*\b/i],
+    plan: {
+      causes: ["The broker may have redelivered a message after the first email was sent.", "The producer may have published more than once for the same order or event."],
+      checks: [
+        "Match the order or event ID to one successful publish and repeated deliveries of the same message ID. Compare the first email send time with its acknowledgment.",
+        "Group successful producer publishes by order or event ID. Two publishes that led to emails support double-publishing, even if the message IDs differ.",
+      ],
+    },
+  },
+];
+
 const playbooks: readonly FixedPlaybook[] = [
   {
     signals: [/\bread[- ]only file\s*system\b/i, /\b(?:logged|reported|recorded|showed) (?:disk|storage|block device) (?:i\/o|io) errors?\b|\b(?:disk|storage|block device) (?:i\/o|io) errors? (?:preceded|were logged before)\b/i, /\b(?:only[^.!?\n]*\bon|isolated to|limited to)\s+(?:one|a single) node\b/i],
@@ -280,6 +313,23 @@ function workerPlan(question: string): Plan | null {
   };
 }
 
+function jobTimingPlan(question: string): Plan | null {
+  const request = incidentRequest(question);
+  if (request.causes !== 2 || request.checks !== 2 || !/\bread[- ]only\b/i.test(question)
+    || !/\b(?:jobs?|exports?|tasks?)\b/i.test(question)
+    || !/\b(?:queue time|queue wait|time in (?:the )?queue|wait(?:ing)? for (?:a |the )?worker)\b/i.test(question)
+    || !/\b(?:execution time|processing time|runtime|running on (?:a |the )?(?:worker|one))\b/i.test(question)) {
+    return null;
+  }
+  return {
+    causes: ["Jobs wait longer for a free worker.", "Jobs take longer to process once a worker starts them."],
+    checks: [
+      "Compare queued-to-started times for similarly sized jobs using job IDs in existing logs or traces. A longer interval points to queueing.",
+      "Compare started-to-finished times for those same jobs. A longer interval points to slower execution. Both delays can contribute.",
+    ],
+  };
+}
+
 function dependencyPlan(question: string): Plan | null {
   const dependency = question.match(/\btimeouts? (?:to|calling) ([a-z][a-z\d]*(?:[.-][a-z\d]+)+)\b/i)?.[1];
   if (!dependency || !rollout.test(question) || !onlyNew.test(question) || risingLoad.test(question)) return null;
@@ -316,9 +366,11 @@ function serviceRolloutPlan(question: string): Plan | null {
 export function incidentPlaybookAnswer(question: string, mode: "quick" | "analysis") {
   const request = incidentRequest(question);
   if (!request.checks || /\b(?:commands? only|(?:give|provide|include|list|show)\s+(?:(?:the|specific|exact|shell|kubectl)\s+)*commands?|code only|translate|answer in (?!plain (?:language|english)))\b/i.test(question)) return null;
+  const matchesComparison = request.causes === 2 && request.checks === 2 && /\bread[- ]only\b/i.test(question);
+  const availablePlaybooks = matchesComparison ? [...playbooks, ...comparisonPlaybooks] : playbooks;
   const candidates = [
-    ...playbooks.filter(({ signals }) => signals.every(signal => signal.test(question))).map(({ plan }) => plan),
-    memoryPlan(question), ttlPlan(question), workerPlan(question), dependencyPlan(question),
+    ...availablePlaybooks.filter(({ signals }) => signals.every(signal => signal.test(question))).map(({ plan }) => plan),
+    memoryPlan(question), ttlPlan(question), workerPlan(question), jobTimingPlan(question), dependencyPlan(question),
   ].filter((plan): plan is Plan => plan !== null);
   if (candidates.length > 1) return null;
   const plan = candidates[0] ?? serviceRolloutPlan(question);

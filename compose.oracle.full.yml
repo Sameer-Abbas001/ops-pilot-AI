@@ -1,0 +1,130 @@
+name: ops-pilot-oracle-full
+
+x-liquid: &liquid
+  LLM_PROVIDER: llama.cpp
+  LLM_BASE_URL: http://model:8080
+  LLM_API_KEY: ${LLM_API_KEY:?Set LLM_API_KEY in .oracle-full.env}
+  LLM_MODEL: lfm3:1.7b-q4_K_M
+  LLM_QUICK_MODEL: lfm3:1.7b-q4_K_M
+  LLM_MODEL_ONLY: "true"
+  LLM_FAST_CHAT: "false"
+  LLM_STREAMING: "false"
+  CREWAI_TRACING_ENABLED: "false"
+  LLM_MAX_RETRIES: "0"
+  LLM_MAX_TOKENS: ${OPS_PILOT_AGENT_MAX_TOKENS:-2048}
+  LLM_QUICK_MAX_TOKENS: "256"
+  LLM_QUICK_TIMEOUT_SECONDS: "95"
+  LLM_ANALYSIS_TIMEOUT_SECONDS: ${LLM_ANALYSIS_TIMEOUT_SECONDS:-600}
+  MAX_DOCUMENT_CONTEXT_LENGTH: ${MAX_DOCUMENT_CONTEXT_LENGTH:-12000}
+  ENABLE_PII_SCRUBBING: "true"
+  NEO4J_LIVE_EVIDENCE: ${NEO4J_LIVE_EVIDENCE:-false}
+  LIVE_EVIDENCE_USER_IDS: ${LIVE_EVIDENCE_USER_IDS:-}
+  CONTACT_SMTP_HOST: ${CONTACT_SMTP_HOST:-}
+  CONTACT_SMTP_PORT: ${CONTACT_SMTP_PORT:-587}
+  CONTACT_SMTP_SECURITY: ${CONTACT_SMTP_SECURITY:-starttls}
+  CONTACT_SMTP_USERNAME: ${CONTACT_SMTP_USERNAME:-}
+  CONTACT_SMTP_PASSWORD: ${CONTACT_SMTP_PASSWORD:-}
+  CONTACT_EMAIL_FROM: ${CONTACT_EMAIL_FROM:-}
+  CONTACT_EMAIL_TO: ${CONTACT_EMAIL_TO:-}
+
+services:
+  ollama:
+    profiles: [aws-only]
+  ollama-model:
+    profiles: [aws-only]
+  caddy:
+    profiles: [aws-only]
+
+  backend:
+    image: ops-pilot-backend:oracle-full
+    environment:
+      <<: *liquid
+      NEO4J_URI: ${OPS_PILOT_EVIDENCE_NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_USERNAME: ${OPS_PILOT_EVIDENCE_NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${OPS_PILOT_EVIDENCE_NEO4J_PASSWORD:-${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .oracle-full.env}}
+    networks: [inference]
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      model:
+        condition: service_started
+
+  migrate:
+    image: ops-pilot-backend:oracle-full
+
+  celery-worker:
+    image: ops-pilot-backend:oracle-full
+    environment: *liquid
+    networks: [inference]
+  celery-beat:
+    image: ops-pilot-backend:oracle-full
+    environment: *liquid
+    networks: [inference]
+
+  neo4j:
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+
+  frontend:
+    image: ops-pilot-frontend:oracle-full
+
+  model:
+    extends:
+      file: compose.oracle.yml
+      service: model
+    command:
+      - --model
+      - /models/LFM3-1.7B-Q4_K_M.gguf
+      - --alias
+      - lfm3:1.7b-q4_K_M
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - "${OPS_PILOT_CONTEXT_SIZE:-12288}"
+      - --parallel
+      - "1"
+      - --threads
+      - "${OPS_PILOT_MODEL_THREADS:-1}"
+      - --threads-batch
+      - "${OPS_PILOT_MODEL_THREADS:-1}"
+      - --batch-size
+      - "128"
+      - --ubatch-size
+      - "128"
+      - --cache-ram
+      - "0"
+      - --reasoning-format
+      - deepseek
+      - --reasoning-budget
+      - "96"
+      - --no-webui
+
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${OPS_PILOT_PORT:-3100}:8080"
+    networks:
+      edge: {}
+      ingress:
+        aliases: [ops-pilot-full]
+    volumes:
+      - ./deploy/oracle/Caddyfile.full:/etc/caddy/Caddyfile:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+networks:
+  inference:
+    internal: true
+  ingress:

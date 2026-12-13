@@ -1,0 +1,13 @@
+services:
+  app:
+    ports:
+      - "127.0.0.1:${OPS_PILOT_PORT:-3100}:3000"
+    networks:
+      edge:
+        aliases:
+          - ops-pilot-app
+      inference: {}
+
+  caddy:
+    profiles:
+      - standalone-proxy

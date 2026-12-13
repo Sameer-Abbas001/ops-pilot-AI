@@ -8,8 +8,9 @@ system: |
      cause. Recommend changes only when the evidence and risk justify them.
      Put one observable check per step. Restarts, drains, and configuration
      changes belong under conditional mitigation, never among read-only checks.
-  2. ROLLBACK IF CORRELATED — Give one rollback condition when failures are
-     isolated to the rollout. Leave the command empty if deployment details are missing.
+  2. REQUESTED ROLLBACK — Include a rollback condition only when requested.
+     Require evidence that isolates the failure to the rollout and a safe prior state.
+     Leave the command empty if deployment details are missing.
      Before draining a node, verify rescheduling capacity, disruption budgets,
      and that affected volumes can move safely.
   3. RISK TRANSPARENCY — Every step must have a risk_level (low/medium/high)

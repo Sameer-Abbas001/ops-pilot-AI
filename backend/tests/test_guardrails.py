@@ -70,3 +70,13 @@ def test_pii_scrubbing_removes_ip():
         _g._PRESIDIO_AVAILABLE = original
 
     assert "192.168.1.100" not in result
+
+
+def test_pii_scrubbing_keeps_cache_expiration_term():
+    text = "Cache TTL was reduced from 20 minutes to 45 seconds."
+    assert scrub_pii(text) == text
+
+
+def test_pii_scrubbing_keeps_public_developer_name():
+    query = "who is sameer abbas"
+    assert scrub_pii(query) == query

@@ -227,5 +227,7 @@ async def test_stateless_chat_answers_without_opening_database(monkeypatch):
         })
         assert old_chat.status_code == 400
 
-    answer.assert_awaited_once_with("Why is checkout slow?", [], document_context="", require_complete=True)
+    answer.assert_awaited_once_with(
+        "Why is checkout slow?", [], document_context="", require_complete=True, retry_truncated=True, analysis=False
+    )
     create_session.assert_not_called()

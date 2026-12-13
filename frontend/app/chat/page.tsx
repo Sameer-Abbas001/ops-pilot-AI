@@ -47,6 +47,7 @@ import {
   ApiException,
   askDemoQuestion,
   deleteChat,
+  fastChatTimeoutMs,
   getAccessToken,
   getChatMessages,
   listChats,
@@ -1041,9 +1042,12 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [exampleId, setExampleId] = useState<IncidentExampleId | null>(null);
   const runtime = useRuntimeSettings();
+  const fastChat = runtime?.fast_chat === true;
   const stateless = runtime?.stateless_chat === true;
   const standaloneAnalysis = runtime?.stateless_analysis_enabled === true;
-  const canChooseMode = !stateless || standaloneAnalysis;
+  const directAnalysis = standaloneAnalysis || runtime?.model_only === true;
+  const canChooseMode = !stateless || directAnalysis;
+  const canChooseFullAnalysis = runtime?.model_only === true && !stateless && !fastChat;
   const chatAuth = runtime?.chat_auth_required === true;
   const sampleSignInRequired = exampleId !== null
     && runtime?.guest_analysis_enabled !== true && !runtime?.chat_account && !getAccessToken();
@@ -1054,8 +1058,9 @@ export default function ChatPage() {
   const displayedAttachments = questionList ? [questionList] : attachments;
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
-  const [responseMode, setResponseMode] = useState<ChatResponseMode>("quick");
-  const selectedMode = canChooseMode ? responseMode : "quick";
+  const [responseMode, setResponseMode] = useState<ChatResponseMode | "full">("quick");
+  const selectedMode = !canChooseMode || (responseMode === "full" && !canChooseFullAnalysis)
+    ? "quick" : responseMode;
   const [workspacePanel, setWorkspacePanel] = useState<(typeof workspacePanels)[number]["id"]>("chat");
   const [enabledAgentKeys, setEnabledAgentKeys] = useState<string[]>(
     defaultEnabledAgentKeys,
@@ -1388,7 +1393,9 @@ export default function ChatPage() {
         let answer: string;
         let stop = false;
         try {
-          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(75_000)]);
+          const timeoutMs = fastChat ? fastChatTimeoutMs[mode] : mode === "analysis" ? 180_000 : 100_000;
+          const timeout = AbortSignal.timeout(timeoutMs);
+          const signal = AbortSignal.any([controller.signal, timeout]);
           answer = await askDemoQuestion(question.text, mode, chatAuth, signal);
         } catch (error) {
           if (controller.signal.aborted) return;
@@ -1587,8 +1594,10 @@ export default function ChatPage() {
       }
     }
 
-    const turnMode = selectedMode;
-    const analysisPending = standaloneAnalysis ? PENDING_ANALYSIS_REPLY : "Running orchestration...";
+    const fullAnalysis = selectedMode === "full";
+    const usesAgents = fullAnalysis || (selectedMode === "analysis" && !directAnalysis && !fastChat);
+    const turnMode = selectedMode === "quick" ? "quick" : "analysis";
+    const analysisPending = usesAgents ? "Running orchestration..." : PENDING_ANALYSIS_REPLY;
     setExampleId(null);
     setWorkspacePanel("chat");
 
@@ -1631,9 +1640,7 @@ export default function ChatPage() {
     setRunning(true);
     setExplainabilityEvents([]);
     setActiveAgentKeys(
-      turnMode === "quick"
-        ? []
-        : ["orchestrator", ...(documentContext ? ["document_processor"] : [])],
+      usesAgents ? ["orchestrator", ...(documentContext ? ["document_processor"] : [])] : [],
     );
 
     if (!documentContext) {
@@ -1734,6 +1741,9 @@ export default function ChatPage() {
       turnMode,
       !stateless,
       chatAuth,
+      fastChat,
+      fullAnalysis,
+      runtime?.analysis_timeout_seconds,
     );
   }
 
@@ -1795,6 +1805,9 @@ export default function ChatPage() {
               <Workflow size={16} className="text-ice" />
               <h2 className="font-display font-semibold text-sm">Agents</h2>
             </div>
+            {canChooseFullAnalysis && selectedMode !== "full" && (
+              <p className="mb-3 text-xs text-chrome-dim">Choose Full analysis to run these agents.</p>
+            )}
 
             <div className="space-y-3">
               {agentTimeline.map((agent) => {
@@ -1933,11 +1946,12 @@ export default function ChatPage() {
                 aria-label="Response mode"
                 value={selectedMode}
                 disabled={running}
-                onChange={(event) => setResponseMode(event.target.value as ChatResponseMode)}
+                onChange={(event) => setResponseMode(event.target.value as ChatResponseMode | "full")}
                 className="rounded border border-border-1 bg-surface-2 px-2 py-2 text-xs text-chrome"
               >
-                <option value="quick">Quick reply</option>
-                <option value="analysis">{standaloneAnalysis ? "Analysis" : "Full analysis"}</option>
+                <option value="quick">{fastChat ? "Quick reply (5s)" : "Quick reply"}</option>
+                <option value="analysis">{fastChat ? "Analysis (10s)" : directAnalysis ? "Analysis" : "Full analysis"}</option>
+                {canChooseFullAnalysis && <option value="full">Full analysis</option>}
               </select>}
             </div>
           </div>

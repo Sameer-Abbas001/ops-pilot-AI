@@ -26,6 +26,8 @@ class ConversationalistInput(BaseModel):
         True,
         description="Whether the query is relevant to incident analysis",
     )
+    document_evidence: str = ""
+    verified_calculations: str = ""
     analysis_context: str = Field(
         "",
         description="Summarised textual context from the pipeline (root cause, remediation, etc.)",
