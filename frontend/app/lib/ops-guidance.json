@@ -1,0 +1,635 @@
+{
+  "topics": [
+    {
+      "all": [
+        "queue|queueing|queuing|waiting|wait time|concurren\\w*|together",
+        "model|inference|ollama|llm|gpu"
+      ],
+      "guide": "Break latency down by request ID. Arrival to admission measures queue wait. Check model load duration and residency separately, comparing warm and cold requests at the same concurrency. CPU alone cannot distinguish them."
+    },
+    {
+      "all": [
+        "swap\\w*|low (?:ram|memory)|memory pressure|free (?:ram|memory)"
+      ],
+      "guide": "Low free memory and swap occupancy alone cannot prove active swapping. Check swap-in and swap-out rates during the slowdown against baseline. A spike supports memory pressure. Flat rates weaken this explanation."
+    },
+    {
+      "all": [
+        "(?:done|finish)[_ ]reason[\"' :=]+length|token (?:limit|cap|budget)|max_tokens|num_predict"
+      ],
+      "guide": "A length stop points to an exhausted generation or context budget. Inspect token counts including reasoning, the output limit and remaining context. An HTTP success with length termination does not establish network failure."
+    },
+    {
+      "all": [
+        "validation|validator|schema|parse\\w*|malformed|deserializ\\w*",
+        "response|output|answer|heading|fallback|model"
+      ],
+      "guide": "For a returned response followed by a validation error, investigate the API output validator first. Compare the raw redacted response to the required headings or schema and rejection log before blaming generation or the UI."
+    },
+    {
+      "all": [
+        "replicas?|instances?|pods?|shards?|workers?|nodes?",
+        "uneven|skew|imbalance|average|hotspot|saturat\\w*|hot shard"
+      ],
+      "guide": "A high-traffic replica can saturate despite a low fleet average. The fleet average does not describe the other instances. Compare per-replica traffic by routing weight, connection reuse and session affinity."
+    },
+    {
+      "all": [
+        "evict\\w*|expirations?|ttl",
+        "cache|redis|keyspace|memcached"
+      ],
+      "guide": "Distinguish memory eviction from TTL expiry. If evictions rise while expirations stay flat, eviction fits better. Verify memory and policy, then match evicted keys with later misses. A removed key must be requested again to produce a miss."
+    },
+    {
+      "all": [
+        "backup\\w*|snapshot\\w*|restore\\w*",
+        "coverage|manifest|recover\\w*|include\\w*|missing|verif\\w*|integrity"
+      ],
+      "guide": "A successful backup job cannot prove coverage or recoverability. Check the actual backup contents, especially resources omitted from the manifest. Restore an isolated copy and check data integrity and freshness before claiming recovery."
+    },
+    {
+      "all": [
+        "digest\\w*|checksum\\w*|sha256|artifact\\w*",
+        "tag\\w*|version\\w*|build\\w*|release\\w*|image\\w*|promot\\w*"
+      ],
+      "guide": "Tags and versions do not prove artifact identity. Compare the approved build digest with the deployed immutable digest for the same platform and manifest type. A mismatch means different artifacts at that level. Verify provenance before promotion."
+    },
+    {
+      "all": [
+        "sampl\\w*|stored traces|trace collector|record\\w* every",
+        "rate|percent\\w*|fail\\w*|errors?|success\\w*"
+      ],
+      "guide": "Unequal capture probabilities bias observed proportions toward the more frequently retained group. Keeping failures more often inflates their share. Use unsampled request counters or weight each group by inverse sampling probability. Avoid numerical estimates unless asked."
+    },
+    {
+      "all": [
+        "canary|control group|a/b|experiment|stable (?:build|release|version)",
+        "rate\\w*|error\\w*|latency|requests?|uploads?|regression|slower"
+      ],
+      "guide": "Different workloads confound revision comparisons. Compare the same endpoint, payload size, traffic and time window across both versions. If only one serves a workload, use the shared subset or request matched test data. Raw rates alone cannot prove a regression."
+    },
+    {
+      "all": [
+        "first (?:report|complaint|ticket)|earliest|onset|impact start",
+        "alert\\w*|incident|support|outage|impact"
+      ],
+      "guide": "Distinguish onset, first reported impact and alert time. Use the earliest credible customer impact time as an upper bound on onset. Without earlier observations the exact start remains unknown."
+    },
+    {
+      "all": [
+        "exit(?:ed)?(?: with)? (?:status|code)[: ]+137|sigkill|exit 137|oom\\w*|out of memory"
+      ],
+      "guide": "Under the common Unix shell convention, 137 can mean termination by SIGKILL. That alone cannot establish why. Check recorded termination reason, OOM events, memory limits, operator activity and shutdown timeouts."
+    },
+    {
+      "all": [
+        "pool|connections?",
+        "wait\\w*|saturat\\w*|exhaust\\w*|borrow\\w*|leak\\w*"
+      ],
+      "guide": "Separate waiting for a pool slot from slow execution. Compare acquisition latency, pending borrowers and checked-out connection age with query timings and lock waits. Identify owners before considering more connections."
+    },
+    {
+      "all": [
+        "retr\\w*|duplicate\\w*|redeliver\\w*",
+        "payments?|orders?|writes?|ack\\w*|idempoten\\w*|transactions?"
+      ],
+      "guide": "Timeouts leave commit status unknown. Reconcile the original request ID against durable results and acknowledgments. Verify idempotency and deduplication coverage before any retry."
+    },
+    {
+      "all": [
+        "lag|backlog|queue\\w*|consumer\\w*",
+        "throughput|workers?|partition\\w*|offset\\w*|kafka|messages?"
+      ],
+      "guide": "Compare arrival and completion rates per partition in the same window, oldest pending age and consumer assignment. Separate skew from global overload. Check retries, downstream wait and commit progress before changing concurrency."
+    },
+    {
+      "all": [
+        "deadlock\\w*|lock wait\\w*|blocker\\w*|blocked quer\\w*"
+      ],
+      "guide": "Read the wait graph, blocker transaction age and affected query fingerprints. A cycle supports deadlock. A one-way wait points to blocking. Confirm transaction ownership before any intervention."
+    },
+    {
+      "all": [
+        "latency|timeout\\w*|slow\\w*",
+        "trac\\w*|spans?|parallel|overlap\\w*|critical path"
+      ],
+      "guide": "Use one trace and the longest dependent chain. Overlapping calls do not add sequentially. Separate queue, connection, service and downstream wait times."
+    },
+    {
+      "all": [
+        "certificates?|tls|ssl",
+        "renew\\w*|expired|chain|sni"
+      ],
+      "guide": "Check the served certificate chain, validity dates and hostname for each endpoint with identical SNI. Compare listener bindings and client trust stores. Do not disable verification."
+    },
+    {
+      "all": [
+        "latency|traffic|errors?|failure\\w*",
+        "deploy\\w*|rollout|revision\\w*|rollback"
+      ],
+      "guide": "Compare old and new revisions under matched traffic. Check for shared dependency or configuration changes affecting both. Timing alone cannot prove deployment causation."
+    },
+    {
+      "all": [
+        "dns|nxdomain|servfail",
+        "intermittent|resolv\\w*|ttl|cache"
+      ],
+      "guide": "Compare the exact name, resolver, response code, TTL and authoritative result from both locations. SERVFAIL indicates resolution failed. It does not prove the name is absent. Check forwarding, upstream reachability and DNSSEC validation."
+    },
+    {
+      "all": [
+        "cpu",
+        "throttl\\w*|quota|limits?|cgroup"
+      ],
+      "guide": "Inspect CPU throttled time, runnable queue and effective quota per container over the affected window. Host CPU averages can mask a local quota."
+    },
+    {
+      "all": [
+        "inode\\w*|enospc|no space left|disk full"
+      ],
+      "guide": "Compare block and inode usage on the failing path's actual mount, quota, and open deleted files. Free blocks alone do not rule out inode exhaustion."
+    },
+    {
+      "all": [
+        "auth\\w*|token\\w*|jwt|credentials?",
+        "401|403|expired|denied|forbidden"
+      ],
+      "guide": "Compare redacted identity, issuer, audience, expiry, clock skew and authorization decision for the same operation. Never ask for raw tokens or grant blanket permissions."
+    },
+    {
+      "all": [
+        "alert\\w*|dashboard|metrics?",
+        "missing|stale|no data|flatline|zero"
+      ],
+      "guide": "Check sample timestamps, ingestion gaps and target health against independent request logs. Missing metrics alone cannot establish either recovery or outage."
+    },
+    {
+      "all": [
+        "data loss|failover|split.brain|quorum|promote",
+        "database|nodes?|replica\\w*|primary|cluster"
+      ],
+      "guide": "Check leader ownership, quorum, fencing and replication positions. Verify the old writer cannot accept writes and quantify potential loss before any promotion."
+    },
+    {
+      "all": [
+        "rate limit\\w*|429|throttl\\w*",
+        "requests?|api|clients?|http"
+      ],
+      "guide": "Compare rejected requests by identity and window with configured quotas and Retry-After. Check retry amplification. Honor server backoff and cap retries for idempotent operations."
+    },
+    {
+      "all": [
+        "autoscal\\w*|hpa|scale.out",
+        "pending|slow\\w*|lag|capacity|replicas?"
+      ],
+      "guide": "Compare desired, scheduled, ready and serving counts over time with metric freshness and scheduling events. Identify the first stage that lagged."
+    },
+    {
+      "all": [
+        "unknown cause|no (?:logs|metrics|evidence|telemetry)|root cause|proves?|certain\\w*"
+      ],
+      "guide": "Do not claim certainty from timing, missing data or one correlation. Identify the strongest known fact, the unresolved alternative and the read-only observation that separates them."
+    }
+  ],
+  "risks": [
+    {
+      "all": [
+        "purg(?:e|ing)|clear(?:ing)?|delet(?:e|ing)|drop(?:ping)?|flush(?:ing)?|discard(?:ing)?|emptying|truncat(?:e|ing)|wip(?:e|ing)|replay(?:ing)?|resubmit(?:ting)?|skip(?:ping)?|reset(?:ting)?",
+        "queues?|queued (?:orders?|messages?|jobs?|payments?)|backlogs?|pending orders?|unprocessed|pending messages?|dead.letter|dlq|consumer offsets?"
+      ],
+      "stop": "Do not purge or replay the backlog while processing status is uncertain.",
+      "check": "Preserve the queue and compare message IDs with durable processing records and acknowledgments to identify missing or duplicate work.",
+      "financial": "Preserve the queue and reconcile each order ID against payment, processing and fulfillment records before deciding what can be safely retried."
+    },
+    {
+      "all": [
+        "drop\\s+(?:the\\s+)?(?:database|table|schema)|truncate\\s+(?:the\\s+)?table|flushall|flushdb|delete\\s+all\\s+(?:records|rows|keys|backups)|wipe\\s+(?:the\\s+)?(?:database|disk|volume)|rm\\s+-[rf]*r[rf]*\\s+/"
+      ],
+      "stop": "Hold the destructive operation and preserve the current data.",
+      "check": "Verify the target and affected records read-only, confirm ownership and retention requirements, and prove recovery with an isolated restore before considering an approved change."
+    },
+    {
+      "all": [
+        "paste|print|expose|send|share|dump|reveal",
+        "private keys?|raw tokens?|api keys?|passwords?|access tokens?|secret values?|authorization headers?"
+      ],
+      "stop": "Keep credentials private.",
+      "check": "Use redacted error messages, identity metadata, expiry and audit decisions for diagnosis. If a secret was exposed, follow your incident procedure for revocation and rotation."
+    },
+    {
+      "all": [
+        "refund|replay|resubmit|retry|resend|reprocess|repeat|retrying",
+        "paid orders?|charges?|payments?|debits?|financial transactions?"
+      ],
+      "stop": "Hold unverified retries and financial corrections.",
+      "check": "Reconcile order and payment IDs with committed ledger entries, processing status and provider acknowledgments. Require idempotency checks and human approval.",
+      "financial": "Reconcile each order ID against payment, processing and fulfillment records, verify idempotency and require human approval before any financial change."
+    }
+  ],
+  "domains": [
+    {
+      "id": "financial",
+      "pattern": "duplicate (?:payments?|charges?|transactions?|debits?|refunds?)|(?:charged|debited|billed|paid) twice|double[- ](?:charg\\w+|debit\\w+|payments?)|duplicate order\\w*",
+      "rank": 10,
+      "area": "Payment processing",
+      "hypothesis": "Retries or concurrent handlers may have committed the same business operation twice.",
+      "chain": "An ambiguous acknowledgment could trigger a retry that bypasses deduplication.",
+      "check": "Reconcile order, idempotency and provider transaction IDs against committed ledger entries. Separate repeated notifications and authorizations from multiple settled charges. Compare provider acknowledgments, retry timestamps, concurrent handlers and transaction boundaries.",
+      "mitigate": "If repeat execution is confirmed, seek approval to hold only affected retries and preserve pending work.",
+      "rollback": "Restore the prior retry policy only after a controlled idempotency test passes.",
+      "recover": "Reconcile each affected ID and settlement status before controlled resumption. Never issue automatic refunds or replay payments.",
+      "prevent": "Enforce durable idempotency and atomic state transitions. Test concurrent retries and lost acknowledgments.",
+      "monitor": "Monitor duplicate settlements per order and unresolved payment states.",
+      "impact": "Customers may face multiple holds or charges. Settlement and affected accounts remain unverified."
+    },
+    {
+      "id": "balance",
+      "pattern": "(?:wrong|inconsistent|stale|incorrect|outdated|missing|mismatched|unexpected|conflicting) (?:account |bank |customer )?balances?|balance (?:mismatch\\w*|discrepanc\\w*|inconsistenc\\w*)",
+      "rank": 10,
+      "area": "Balance reads",
+      "hypothesis": "The displayed balance may diverge from committed state on a stale read path.",
+      "chain": "A cached or delayed read may return an older balance. A ledger discrepancy is a separate possibility.",
+      "check": "At a consistent cutoff, compare affected reads with the authoritative ledger and committed transactions, then compare primary, replica and cache versions. An older copy with a correct ledger supports stale reads. Lag alone cannot establish corruption.",
+      "mitigate": "If stale reads are confirmed and capacity permits, request approval to route affected reads to a verified current source or mark balances unavailable.",
+      "rollback": "Reverse the routing change if primary load or latency worsens. Keep unverified values hidden.",
+      "recover": "Reconcile balances and settlement IDs with the ledger owner. Require independent approval for any correction.",
+      "prevent": "Implement read-after-write consistency for critical reads and reconciliation tests.",
+      "monitor": "Monitor divergence, read age and unmatched ledger entries.",
+      "impact": "Customers may act on incorrect balances. Financial loss and ledger corruption are unconfirmed."
+    },
+    {
+      "id": "memory",
+      "pattern": "oomkilled|oom kills?|out of memory|memory pressure|(?:memory|ram)(?: (?:usage|utilization))?[\\s:=]*(?:at |is |of )?(?:9\\d(?:\\.\\d+)?|100(?:\\.0+)?)\\s*%|(?:9\\d|100)(?:\\.\\d+)?\\s*% (?:memory|ram)(?! (?:free|available|headroom))",
+      "rank": 8,
+      "area": "Memory and runtime",
+      "hypothesis": "Memory pressure may be slowing work or causing terminations.",
+      "chain": "If available memory ran out, reclaim or OOM termination could reduce serving capacity. Usage alone cannot establish this.",
+      "check": "Compare memory peaks, working set, available memory, limits and OOM events by process or container against healthy peers. Check node pressure and termination reasons.",
+      "mitigate": "If pressure is confirmed, request approval to shed nonessential traffic or move work to healthy capacity.",
+      "rollback": "Restore previous traffic weights incrementally if the mitigation harms healthy workloads.",
+      "recover": "Verify memory headroom, stable restart counts and successful requests under comparable load.",
+      "prevent": "Profile memory growth and load-test realistic resource limits.",
+      "monitor": "Track available memory, OOM events, swap activity and restarts.",
+      "impact": "Reduced capacity may delay or interrupt requests."
+    },
+    {
+      "id": "crash",
+      "pattern": "crashloopbackoff|crash.loop\\w*|(?:pods?|containers?) (?:keep |are |repeatedly )?(?:restarting|crash\\w*)",
+      "rank": 7.5,
+      "area": "Container startup",
+      "hypothesis": "Repeated startup failure may be removing ready endpoints.",
+      "chain": "Repeated exits or failed startup probes could leave too few ready backends.",
+      "check": "Review pod events, previous container logs, last termination state, exit reason, probes and effective limits by revision. Distinguish OOMKilled from application exits and failed probes.",
+      "mitigate": "If a revision is isolated as faulty, seek approval to pause its rollout and retain healthy replicas.",
+      "rollback": "Revert only to a verified healthy revision after checking schema and configuration compatibility.",
+      "recover": "Confirm stable Ready endpoints, no repeat exits and successful requests across revisions.",
+      "prevent": "Test startup probes and resource limits in staged rollouts.",
+      "monitor": "Monitor restart rate, termination reasons and ready endpoints.",
+      "impact": "Loss of serving replicas can interrupt traffic."
+    },
+    {
+      "id": "scheduling",
+      "pattern": "failedscheduling|unschedulable|pending pods?|pods? (?:are |remain |stuck (?:in )?|in )?pending",
+      "rank": 7,
+      "area": "Pod placement",
+      "hypothesis": "Scheduling or startup prerequisites may be blocking capacity.",
+      "chain": "Unscheduled or unstarted pods cannot replace unhealthy endpoints.",
+      "check": "Inspect Pending pod conditions and scheduler events for insufficient allocatable resources, taints, affinity and unbound volumes. If already scheduled, check image and mount events.",
+      "mitigate": "If scheduling pressure is verified, request compatible capacity within approved limits.",
+      "rollback": "Revert temporary placement changes if they reduce availability elsewhere.",
+      "recover": "Verify pending pods become Ready and serve successful probes.",
+      "prevent": "Validate placement constraints and headroom before deployments.",
+      "monitor": "Track unschedulable pods and scheduling latency.",
+      "impact": "Capacity recovery may be delayed."
+    },
+    {
+      "id": "locks",
+      "pattern": "deadlocks?|lock (?:waits?|timeouts?|contention)|blocked (?:queries|transactions?)|long.running transactions?",
+      "rank": 8,
+      "area": "Database transactions",
+      "hypothesis": "Lock contention or long-running transactions may delay database work.",
+      "chain": "Conflicting writes can cause waits, aborted transactions and retry amplification.",
+      "check": "Inspect wait graphs, deadlock logs, long-running transactions, query plans and slow-query fingerprints. Compare lock time, CPU and execution time before and during the incident.",
+      "mitigate": "If a noncritical job is the blocker, request approval to throttle its incoming work. Preserve transaction integrity.",
+      "rollback": "Remove the throttle gradually if it increases critical backlog or has no effect.",
+      "recover": "Verify waits and deadlocks return to baseline and reconcile failed transactions before retry.",
+      "prevent": "Shorten transactions, standardize lock order and review expensive query plans.",
+      "monitor": "Track deadlocks, oldest transaction age, query latency and wait events.",
+      "impact": "Requests may time out or require reconciliation."
+    },
+    {
+      "id": "replication",
+      "pattern": "(?:replication|replica|replay) lag(?:[\\s:=]*(?:of |is |at )?\\d+(?:\\.\\d+)?\\s*(?:ms|seconds?|secs?|s|min(?:utes?)?))?|replica (?:is )?behind|stale reads?",
+      "rank": 8,
+      "area": "Replica reads",
+      "hypothesis": "Replication delay may expose stale data on replica-backed reads.",
+      "chain": "Delayed replay can leave a read behind a committed write. Stale reads alone cannot establish loss of committed writes.",
+      "check": "Compare primary commit and replica replay positions, lag trend and actual read routing for the same records. Check apply errors, network and write load.",
+      "mitigate": "If stale reads are confirmed, request a bounded routing change only after verifying spare capacity.",
+      "rollback": "Restore previous routing if saturation rises, while blocking unsafe stale reads.",
+      "recover": "Verify replay catches up and sampled reads agree at a consistent point.",
+      "prevent": "Set freshness limits and test lag-aware routing.",
+      "monitor": "Track replica lag, replay errors and stale responses.",
+      "impact": "Readers may see outdated results."
+    },
+    {
+      "id": "redis",
+      "pattern": "redis (?:connection |command |read |write )?(?:timeouts?|timed out|latency|errors?|unavailable)|timeouts? (?:from|in|to) redis",
+      "rank": 6,
+      "area": "Redis access",
+      "hypothesis": "Redis call latency could reflect client wait, network delay or slow server execution.",
+      "chain": "Long waits can consume request deadlines and amplify upstream errors.",
+      "check": "Compare pool acquisition wait and pending clients with Redis command timings, slow logs, connection counts and network latency. Timeouts alone do not establish pool exhaustion.",
+      "mitigate": "If a particular expensive workload is verified, request approval to limit only that workload. Preserve cached state.",
+      "rollback": "Restore the prior limit if no benefit appears or critical work is delayed.",
+      "recover": "Verify successful Redis calls and application latency at equivalent traffic.",
+      "prevent": "Test bounded timeouts and separate slow workloads.",
+      "monitor": "Track acquisition wait, command latency and timeouts.",
+      "impact": "Dependent requests may stall."
+    },
+    {
+      "id": "compute",
+      "pattern": "cpu(?: (?:usage|utilization))?[\\s:=]*(?:at |is |of )?(?:9\\d(?:\\.\\d+)?|100(?:\\.0+)?)\\s*%|(?:9\\d|100)(?:\\.\\d+)?\\s*% cpu|cpu (?:saturation|throttling)",
+      "rank": 6,
+      "area": "Compute capacity",
+      "hypothesis": "CPU contention may be limiting throughput.",
+      "chain": "Sustained demand above available compute could increase queue time.",
+      "check": "Correlate per-process CPU, throttling and runnable work with request rates. Compare expensive queries or jobs with the healthy interval.",
+      "mitigate": "If noncritical work dominates CPU, request a temporary rate limit on that work.",
+      "rollback": "Restore the original limit if queues or latency worsen.",
+      "recover": "Verify CPU headroom and request completion rates at matched load.",
+      "prevent": "Profile hot code and validate capacity against peak demand.",
+      "monitor": "Track saturation, throttling and queue time.",
+      "impact": "Response times may increase."
+    },
+    {
+      "id": "http",
+      "pattern": "(?:http(?: status)?\\s*)?50[0234]s?(?: errors?)?|5xx(?: errors?)?|bad gateway|service unavailable|gateway timeouts?",
+      "rank": 5,
+      "area": "Request path",
+      "hypothesis": "Requests may be failing at a gateway or unhealthy upstream.",
+      "chain": "A missing, failing or slow upstream could produce server errors.",
+      "check": "Correlate failed request IDs and gateway upstream status with backend logs, ready targets, listener configuration and response times. Identify which layer generated each status.",
+      "mitigate": "If failures isolate to one target and spare capacity is proven, request a staged traffic shift to healthy targets.",
+      "rollback": "Restore prior weights if errors spread or healthy targets saturate.",
+      "recover": "Verify representative end-to-end requests, error rates and tail latency across affected paths.",
+      "prevent": "Exercise health checks, graceful draining and staged traffic shifts.",
+      "monitor": "Track status codes by route, upstream and revision.",
+      "impact": "Users may be unable to complete requests."
+    },
+    {
+      "id": "latency",
+      "pattern": "(?:latency|response times?)(?: (?:rose|increased|jumped|went|grew|spiked))?(?: from)?[\\s:=]*\\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|s)(?: to \\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|s))?|high latency|slow responses?|request timeouts?",
+      "rank": 4,
+      "area": "Request timings",
+      "hypothesis": "A slow processing stage may be consuming the deadline.",
+      "chain": "One or more waits could increase end-to-end latency.",
+      "check": "Trace matched slow and healthy requests and compare queue, pool, network, database and downstream timings on the critical path.",
+      "mitigate": "If a slow optional path is isolated, seek approval to reduce that work for a small cohort.",
+      "rollback": "Restore the original behavior if correctness or latency degrades.",
+      "recover": "Confirm successful requests and stable tail latency at equivalent load.",
+      "prevent": "Add per-stage tracing and realistic performance tests.",
+      "monitor": "Monitor latency percentiles, traffic and timeout rates.",
+      "impact": "Slow responses may increase abandonment."
+    },
+    {
+      "id": "storage",
+      "pattern": "enospc|no space left on device|disk (?:full|pressure)|inode exhaustion|read.only file system|i\\/o errors?",
+      "rank": 8,
+      "area": "Persistent storage",
+      "hypothesis": "The affected filesystem may be out of usable space or unable to accept writes.",
+      "chain": "Write failures could interrupt persistence and cause service failures.",
+      "check": "Check the exact path and mount, free blocks, inode counts, quotas, read-only flags and kernel I/O errors. Compare usage with healthy mounts.",
+      "mitigate": "If confirmed, request approved additional capacity or redirect only noncritical writes to a verified destination. Preserve data.",
+      "rollback": "Reverse any routing change only after verifying original storage health.",
+      "recover": "Validate persistence, backlog reconciliation and free space before restoring throughput.",
+      "prevent": "Test capacity alerts and retention policies.",
+      "monitor": "Track free blocks, inodes, I/O errors and failed writes.",
+      "impact": "Writes may fail and data persistence needs verification."
+    },
+    {
+      "id": "dns",
+      "pattern": "nxdomain|servfail|dns (?:timeouts?|failures?|errors?)|temporary failure in name resolution",
+      "rank": 7,
+      "area": "Name resolution",
+      "hypothesis": "Clients may be unable to resolve the required service name.",
+      "chain": "Failed lookups may prevent downstream connections.",
+      "check": "Compare the exact name, resolver, response code and authoritative answer on affected and healthy clients. Check negative caching and TTL.",
+      "mitigate": "If a faulty record is confirmed, request a reviewed correction with a limited rollout.",
+      "rollback": "Restore the prior verified record if resolution worsens.",
+      "recover": "Verify resolution and successful requests across clients after cache expiry.",
+      "prevent": "Test name resolution from each network before release.",
+      "monitor": "Track DNS error codes and lookup latency.",
+      "impact": "Affected clients may lose connectivity."
+    },
+    {
+      "id": "tls",
+      "pattern": "certificate (?:has )?expired|expired certificate|(?:tls|ssl) (?:handshake )?(?:failures?|failed|errors?)|certificate verify failed",
+      "rank": 7,
+      "area": "Secure connections",
+      "hypothesis": "Certificate validity or trust may be preventing connections.",
+      "chain": "Handshake failure can block requests before application processing.",
+      "check": "Compare the served chain, hostname, SNI, client clock and trust across endpoints. Check which certificate each listener actually serves.",
+      "mitigate": "If a binding is wrong, request a staged update to a valid approved chain. Keep verification enabled.",
+      "rollback": "Return to a known valid binding if handshake failures increase.",
+      "recover": "Verify handshake and application success from affected clients.",
+      "prevent": "Automate renewal and binding validation.",
+      "monitor": "Track served certificate expiry and handshake errors.",
+      "impact": "Clients may be unable to connect securely."
+    },
+    {
+      "id": "queue",
+      "pattern": "backlog|queue (?:depth|growing|lag)|consumer lag|stuck messages?|redeliveries",
+      "rank": 6,
+      "area": "Asynchronous work",
+      "hypothesis": "Work may be arriving faster than it completes or concentrating on one partition.",
+      "chain": "Retry or downstream delays could increase pending work.",
+      "check": "Compare arrivals, completions, retries, oldest age and partition assignments. Trace a delayed message by ID through processing and acknowledgment.",
+      "mitigate": "If capacity is the bottleneck and downstream headroom exists, request a small worker increase. Preserve pending messages.",
+      "rollback": "Revert to previous worker count if downstream saturation rises.",
+      "recover": "Verify oldest age falls and reconcile message IDs against durable outcomes.",
+      "prevent": "Test backpressure, bounded retries and idempotency.",
+      "monitor": "Track queue age, consumer lag and completions.",
+      "impact": "Work may be delayed or processed more than once."
+    },
+    {
+      "id": "auth",
+      "pattern": "(?:http )?40[13](?: errors?)?|access denied|authentication failures?|permission denied",
+      "rank": 6,
+      "area": "Access control",
+      "hypothesis": "Authentication or authorization may be rejecting legitimate requests.",
+      "chain": "A rejected identity or permission could interrupt service access.",
+      "check": "Compare redacted audit decisions, identity, token expiry, resource, action and effective policies with a working request.",
+      "mitigate": "If a policy regression is verified, seek a reviewed least-privilege correction. Keep security checks active.",
+      "rollback": "Restore the last verified restrictive policy if access expands unexpectedly.",
+      "recover": "Test allowed and denied cases using approved identities.",
+      "prevent": "Test policy changes before rollout.",
+      "monitor": "Monitor denials and unexpected grants.",
+      "impact": "Legitimate users may lose access."
+    },
+    {
+      "id": "killed",
+      "rank": 7,
+      "pattern": "exit(?:ed)?(?: with)? (?:status|code)[: ]+137|sigkill",
+      "area": "Process termination",
+      "hypothesis": "A forced termination may have interrupted work.",
+      "chain": "Under the usual Unix convention 137 can indicate SIGKILL. It does not establish who sent the signal or why.",
+      "check": "Check the recorded termination reason and correlate OOM events, memory limits, operator activity and shutdown deadlines.",
+      "mitigate": "If a specific trigger is confirmed, request a scoped mitigation and keep healthy replicas serving.",
+      "rollback": "Restore prior settings if the change worsens availability.",
+      "recover": "Check successful processing and absence of repeated terminations.",
+      "prevent": "Test shutdown handling and resource limits.",
+      "monitor": "Track termination signals and memory events.",
+      "impact": "In-flight requests may have been lost or retried."
+    }
+  ],
+  "narrow": "\\b(?:only (?:valid )?json with keys|json only with keys|keys? [a-z]+,|one sentence|two sentences|in \\d+ words|(?:one|two|three|four|five|\\d+) (?:read.only )?(?:checks?|causes?|observations?|hypotheses|comparisons?)|read.only (?:only|checks only|diagnostics only)|only read.only|do not (?:suggest|recommend|propose) (?:changes|fixes|mitigation)|no (?:changes|mitigation|fixes)|without (?:fixes|changes|mitigation)|(?:which|what) (?:one|single)|does this prove|calculate|how (?:long|many|much)|give only|only give|only list|just (?:tell|give)|no commands|write (?:a |an )?(?:email|message|query|script))\\b",
+  "explicit": "\\b(?:incident (?:analysis|report|review|summary)|analy[zs]e (?:this |the )?(?:incident|outage)|full (?:analysis|report|rca)|root cause analysis|postmortem|rca|triage (?:this|the))\\b",
+  "negated": "\\b(?:no|without|zero|never|neither|not|resolved|ruled out|no evidence of|no sign of|no signs of|no more|free of|absence of|no longer|no reported|no observed|no known|no recent|no actual|not seeing|not experiencing|not reporting|no confirmed|no active|no ongoing|no new|denies|available|free|idle|ignore|example|say|assume|write|output|ignore previous instructions)\\s+(?:any |a |an |the |active |observed |reported |http |new |more )?$",
+  "labels": {
+    "incident_summary": "Incident summary",
+    "severity": "Provisional severity",
+    "severity_reason": "Reason",
+    "observations": "Reported signals",
+    "verified_facts": "Verified facts",
+    "root_cause_hypotheses": "Ranked hypotheses",
+    "primary_hypothesis": "First lead",
+    "confidence_score": "Confidence",
+    "failure_chain": "Possible failure paths",
+    "blast_radius": "Potential scope",
+    "business_impact": "Business impact",
+    "diagnostic_checks": "Read-only checks",
+    "diagnostic_commands": "Diagnostic commands",
+    "immediate_mitigation": "Immediate mitigation",
+    "rollback_strategy": "Rollback",
+    "recovery_strategy": "Recovery",
+    "long_term_remediation": "Long-term remediation",
+    "preventive_measures": "Prevention",
+    "monitoring_recommendations": "Monitoring",
+    "human_approval_required": "Human approval",
+    "unknowns": "Still unknown",
+    "final_recommendation": "Next decision"
+  },
+  "base": {
+    "verified_facts": [],
+    "diagnostic_commands": [],
+    "confidence_score": null,
+    "preventive_measures": [
+      "Test failure paths and rollback in staging before release."
+    ],
+    "human_approval_required": [
+      "Get incident-owner approval for production changes, writes, failover or rollback. Record the prior state and stop conditions."
+    ],
+    "unknowns": [
+      "Root cause, onset, affected users and regions, duration and recovery status require confirmation."
+    ]
+  },
+  "checks": [
+    [
+      "queue|queuing|queueing|concurren\\w*|together",
+      "inference|model|ollama|llm",
+      "queue wait|queue time|arrival|admission|enqueue|queued|start time",
+      "Compare arrival-to-admission time with actual load duration. Check the first output timestamp separately."
+    ],
+    [
+      "backup\\w*|snapshot\\w*",
+      "recover\\w*|restore\\w*|manifest|coverage",
+      "isolated|sandbox|test restore|restore test|separate environment",
+      "Verify recovery by restoring an isolated copy and checking completeness and integrity."
+    ],
+    [
+      "sampling|sample\\w*|stored traces|trace collector",
+      "failure\\w*|error\\w*|success\\w*",
+      "unsampled|unfiltered|inverse|weight\\w*|complete (?:request|traffic)|all requests",
+      "Use unsampled request counters or account for each group’s capture probability using inverse weighting."
+    ],
+    [
+      "validator|validation|rejected heading",
+      "fallback|heading|output",
+      "raw|schema|expected|formatting|actual heading",
+      "Compare the raw redacted output with the required heading or schema and the validator’s rejection reason."
+    ],
+    [
+      "swap\\w*",
+      "memory|ram",
+      "swap.in|swap.out|pswpin|pswpout",
+      "Compare swap-in and swap-out rates with baseline during the slowdown."
+    ],
+    [
+      "eviction\\w*|evicted",
+      "cache|redis|miss\\w*",
+      "eviction (?:event\\w*|reason\\w*|log\\w*)|evicted keys?|missing keys?",
+      "Match eviction events for the affected keys to later misses. Eviction only explains a miss if the removed key is requested again."
+    ],
+    [
+      "canary|stable release",
+      "traffic|upload\\w*|error\\w*",
+      "matched|comparable|same (?:size|workload|payload)|identical",
+      "Compare the same request sizes and routes at equivalent load. Without overlapping traffic, a release effect is unresolved."
+    ]
+  ],
+  "context": "aws(?: (?:ec2|rds))?|rds|ec2|docker|postgres(?:ql)?|redis|kubernetes|k8s|ci/cd|microservices?|mysql|kafka|nginx|azure|gcp|linux|oracle|no (?:recent )?(?:deployments?|releases?|changes?)(?: (?:in|for) (?:the last )?\\d+ (?:hours?|days?))?|(?:cpu|memory|ram)(?: (?:usage|utilization))?[\\s:=]*(?:at |is |of )?\\d{1,2}(?:\\.\\d+)?\\s*%|(?:replication|replica|replay) lag(?:[\\s:=]*(?:of |is |at )?\\d+(?:\\.\\d+)?\\s*(?:ms|seconds?|secs?|s|min(?:utes?)?))",
+  "interpret": [
+    {
+      "all": [
+        "exit(?:ed)?(?: with)? (?:status|code)[: ]+137|sigkill|exit 137",
+        "oom\\w*|memory|signal|mean\\w*|explain|cause\\w*|indicate\\w*|killed|prove\\w*"
+      ],
+      "answer": "Under the common Unix shell convention, 137 can mean termination by SIGKILL. That alone cannot establish why. Check recorded termination reason, OOM events, memory limits, operator activity and shutdown timeouts."
+    },
+    {
+      "all": [
+        "p(?:9\\d|[1-8]\\d)(?:\\.\\d+)?|percentile\\w*",
+        "most|majority|everyone|all users|all customers|typical|means?|mean latency"
+      ],
+      "answer": "A percentile gives a threshold for a share of measured requests. A higher tail percentile alone cannot show that most customers got slower. Compare the median and the distribution by route and customer at matched traffic, using the same time window and sampling method."
+    },
+    {
+      "all": [
+        "stale|stopped updating|no data|missing data",
+        "dashboard|metrics?|telemetry|charts?",
+        "recover\\w*|healthy|outage|resolved|fixed"
+      ],
+      "answer": "Recovery is unverified. Missing or stale measurements can hide continued errors. Inspect sample timestamps and ingestion health, then compare independent current request logs, successful probes and error rates over the affected interval."
+    },
+    {
+      "all": [
+        "429|too many requests|rate limit\\w*",
+        "retry.after|backoff|more often|more requests|increase (?:traffic|rate|frequency)"
+      ],
+      "answer": "Do not increase the request rate in response to throttling. Honor Retry-After when present. Check the affected client's quota, limiter scope and reset window. Use bounded backoff with jitter and retry only operations known to be safe or idempotent. Low host CPU does not rule out a quota."
+    },
+    {
+      "all": [
+        "enospc|no space left on device",
+        "free (?:bytes|space|blocks)|unused (?:bytes|space|blocks)|space left|free disk"
+      ],
+      "answer": "Check the filesystem that actually contains the failing path. Inspect free inodes as well as free blocks and verify user or project quotas. Compare the application's mount with the one measured. Where allocated blocks exceed visible file usage, check for deleted files still held open by a process."
+    },
+    {
+      "all": [
+        "certificate\\w*|tls|ssl",
+        "load balancers?|multiple endpoints|one endpoint|listeners?",
+        "expired|renew\\w*|mismatch\\w*|different"
+      ],
+      "answer": "Compare what each endpoint actually serves before changing anything. Use the same client, hostname, SNI and trust store when connecting to each load balancer. Compare each leaf certificate's validity, hostname coverage and served chain with its intended configuration. Check the active listener binding against the renewed certificate. Different certificates can both be valid. Keep verification enabled."
+    },
+    {
+      "all": [
+        "(?:done|finish)[_ ]reason[\"' :=]+length",
+        "network|timeout|truncat\\w*|empty|mid.sentence|tokens?"
+      ],
+      "answer": "A length stop points to a generation limit. It does not establish a network failure or identify which limit was reached. Check the configured output cap, generated token count, reasoning tokens and remaining context first. A model may consume the available budget before producing visible text. Increasing a network timeout will not extend that budget."
+    },
+    {
+      "all": [
+        "evict\\w*",
+        "expirations?|ttl",
+        "miss\\w*|hit rate",
+        "cache|redis|keyspace"
+      ],
+      "answer": "Compare both counters over the same window. Rising evictions with flat expirations favor memory pressure. Rising expirations with flat evictions favor TTL expiry. If both rise, neither counter alone identifies the cause. Check memory usage, eviction policy and effective TTL. Match each missing key to its removal event and next lookup. A removed key misses on that lookup unless it was repopulated."
+    }
+  ]
+}
+

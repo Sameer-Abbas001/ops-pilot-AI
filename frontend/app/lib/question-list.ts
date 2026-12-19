@@ -13,6 +13,14 @@ export function parseQuestionList(contents: string): UploadedQuestion[] {
   const headings = Array.from(text.matchAll(heading));
   const markers = headings.length ? headings : Array.from(text.matchAll(numbered));
 
+  // One incident can have a numbered checklist. Keep its evidence attached.
+  if (!headings.length && markers.length >= 3 && !text.includes("\u0000") &&
+      /(?:analy[sz]e|nalyze|review|diagnose) (?:this |the )?(?:production )?incident/i.test(text.slice(0, markers[0].index)) &&
+      /(?:incident summary|severity|hypothes)/i.test(text.slice(markers[0].index,markers[2].index))) {
+    if (text.length > 4000) throw new Error("An incident must contain up to 4,000 characters.");
+    return [{number:"1", text}];
+  }
+
   if (!markers.length || text.includes("\u0000")) {
     throw new Error("Use a UTF-8 text or Markdown file with numbered questions, such as “Question 1” or “1.”");
   }

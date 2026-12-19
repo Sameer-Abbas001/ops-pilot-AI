@@ -77,17 +77,20 @@ export default function ProfilePage() {
               </h2>
               <p className="text-sm font-mono text-chrome-dim mb-5">
                 {standalone
-                  ? "Open Incident Chat to sign in."
+                  ? (runtime?.chat_auth_required ? "Sign in to use Incident Chat." : "This workspace uses guest access.")
                   : "Sign in or create an account to sync chat sessions with the backend."}
               </p>
               <div className="flex flex-wrap gap-3">
                 <Link
-                  href={standalone ? "/chat" : "/login"}
+                  href={standalone && !runtime?.chat_auth_required ? "/chat" : "/login"}
                   className="inline-flex items-center gap-2 px-5 py-3 bg-plasma text-void rounded-lg font-display font-bold text-sm"
                 >
                   <LogIn size={15} />
-                  Sign in
+                  {standalone && !runtime?.chat_auth_required ? "Open chat" : "Sign in"}
                 </Link>
+                {standalone && runtime?.chat_registration_enabled && (
+                  <Link className="self-center text-sm font-semibold text-plasma hover:underline" href="/register">Create an account</Link>
+                )}
               </div>
             </section>
           )}

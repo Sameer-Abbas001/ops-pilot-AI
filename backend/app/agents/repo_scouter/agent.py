@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 
 from app.core import BaseAgent, format_prompt
+from app.agents.shared_evidence import summarize_reads
+from settings import settings
 from mcp_servers.mcp_client_manager import MCPClientManager
 
 from .models import RepoScoutInput, RepoScoutOutput
@@ -77,6 +79,17 @@ class RepoScoutAgent(BaseAgent):
 
     async def run(self, inp: RepoScoutInput) -> RepoScoutOutput:
         self._log(f"task='{inp.task}' repo={inp.owner}/{inp.repo}")
+
+        if settings.shared_ollama:
+            scope = {"owner": inp.owner, "repo": inp.repo, "per_page": 3}
+            summary, used = await summarize_reads(self.llm, await self._load_github_tools(), [
+                ("list_commits", scope),
+                ("list_pull_requests", {**scope, "state": "open"}),
+                ("list_workflow_runs", {**scope, "status": "failure"}),
+            ])
+            return RepoScoutOutput(
+                owner=inp.owner, repo=inp.repo, task=inp.task, summary=summary, tools_used=used,
+            )
 
         await self._initialize()
 

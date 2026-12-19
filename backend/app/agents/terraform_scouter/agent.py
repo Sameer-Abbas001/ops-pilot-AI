@@ -8,6 +8,8 @@ from langchain.agents import create_agent
 from langchain_core.runnables import RunnableConfig
 
 from app.core import BaseAgent, format_prompt
+from app.agents.shared_evidence import summarize_reads
+from settings import settings
 from mcp_servers.mcp_client_manager import MCPClientManager
 
 from .models import TerraformScoutInput, TerraformScoutOutput
@@ -48,6 +50,10 @@ class TerraformScoutAgent(BaseAgent):
                 raise RuntimeError("Terraform MCP returned no tools")
 
             self._tool_names = [tool.name for tool in tools]
+            if settings.shared_ollama:
+                self._tools = tools
+                self._initialized = True
+                return
             self._agent = create_agent(
                 model=self.llm, tools=tools, system_prompt=self._prompts["system"]
             )
@@ -55,6 +61,16 @@ class TerraformScoutAgent(BaseAgent):
 
     async def run(self, inp: TerraformScoutInput) -> TerraformScoutOutput:
         await self._initialize()
+
+        if settings.shared_ollama:
+            workspace = settings.TERRAFORM_WORKSPACE or inp.workspace
+            scope = {"workspace": workspace}
+            summary, used = await summarize_reads(self.llm, self._tools, [
+                ("get_workspace_details", scope), ("list_runs", scope),
+            ])
+            return TerraformScoutOutput(
+                task=inp.task, workspace=workspace, summary=summary, tools_used=used,
+            )
 
         user_message = format_prompt(
             self._prompts["user_template"],

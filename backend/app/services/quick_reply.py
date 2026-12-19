@@ -20,7 +20,10 @@ from app.core.incident_advice import (
     wants_mitigation,
 )
 from app.core.llm import get_llm
-from app.core.project_identity import project_identity_prompt
+from app.core.ops_guidance import (
+    compose_incident, guidance as diagnostic_guidance, interpretation, prepare_incident, redact, review_synthesis, safety,
+)
+from app.core.project_identity import PROJECT_DEVELOPER, project_identity_prompt
 from app.services.quick_triage import (
     INCOMPLETE_CHECKS,
     format_triage_reply,
@@ -313,8 +316,14 @@ def _ground_rollback(reply: str, query: str) -> str:
 
 
 def get_grounded_quick_reply(query: str) -> str | None:
-    if settings.LLM_MODEL_ONLY:
+    if settings.LLM_MODEL_ONLY and not settings.shared_ollama:
         return None
+    if settings.SHARED_QWEN:
+        if prepare_incident(query):
+            return None  # Structured incidents require inference, including numbered uploads.
+        warning = safety(query) or interpretation(query)
+        if warning:
+            return warning
     candidates = matching_triage_replies(query)
     cache_triage = _cache_ttl_triage(query)
     if cache_triage:
@@ -424,7 +433,7 @@ async def answer_document_questions(
 
     try:
         async with asyncio.timeout(limit):
-            group_size = 4 if mode == "quick" else 1
+            group_size = 4 if mode == "quick" and not settings.shared_ollama else 1
             for start in range(0, len(pending), group_size):
                 group = pending[start:start + group_size]
                 try:
@@ -433,7 +442,7 @@ async def answer_document_questions(
                         replies[i] = await get_quick_reply(
                             question, [], require_complete=True, analysis=mode == "analysis"
                         )
-                        if mode == "analysis" and INCOMPLETE_CHECKS in replies[i]:
+                        if mode == "analysis" and not settings.shared_ollama and INCOMPLETE_CHECKS in replies[i]:
                             fallback = await get_quick_reply(question, [], require_complete=True)
                             if INCOMPLETE_CHECKS not in fallback:
                                 replies[i] = fallback
@@ -483,6 +492,62 @@ async def get_quick_document_reply(query: str, context: str, history: list[dict[
     return await get_quick_reply(query or "Summarize the uploaded document.", history, document_context=context)
 
 
+async def _qwen_response(model, messages, analysis, timeout, max_tokens, attempt):
+    """Use a single shared slot and leave time for one shorter final-answer attempt."""
+    think = analysis and attempt == 0
+    limit = 768 if think else (352 if analysis or attempt else settings.LLM_QUICK_MAX_TOKENS)
+    runner = model.bind(
+        reasoning_effort="medium" if think else "none",
+        temperature=0.6 if think else 0.3,
+        max_tokens=max_tokens or limit,
+    )
+    try:
+        async with asyncio.timeout(timeout * 0.65 if think else None):
+            response = await runner.ainvoke(messages)
+    except TimeoutError:
+        if think:
+            return None
+        raise
+    text = response.content
+    if (response.response_metadata.get("finish_reason") == "length" or not isinstance(text, str)
+            or not text.strip() or re.search(r"</?think>", text, re.I)
+            or re.match(r"^(?:okay,?\s+)?i(?:'m| am) ready\b", text.strip(), re.I)):
+        if attempt:
+            raise ValueError("Qwen could not finish the answer.")
+        messages[0] = ("system", messages[0][1] + " Give a shorter final answer without an introduction.")
+        return None
+    return response
+
+
+async def _incident_analysis(evidence, analysis: bool):
+    """One model call per incident with a bounded retry for unusable output."""
+    model = get_llm(model_name=None if analysis else settings.LLM_QUICK_MODEL or None,
+                    streaming=False, max_retries=0)
+    timeout = settings.LLM_ANALYSIS_TIMEOUT_SECONDS if analysis else settings.LLM_QUICK_TIMEOUT_SECONDS
+    fields = evidence["fields"]
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in fields},
+              "required": fields, "additionalProperties": False}
+    try:
+        async with asyncio.timeout(min(timeout, 170)):
+            for attempt in range(2):
+                system = evidence["system"]
+                if attempt:
+                    system += " Use short uncertain explanations and omit numerical claims."
+                response = await model.bind(
+                    response_format={"type": "json_schema", "json_schema": {"name": "incident", "schema": schema}},
+                    reasoning_effort="none",
+                    max_tokens=520 if analysis else 390, temperature=0.1,
+                ).ainvoke([("system", system), ("user", evidence["model_input"])])
+                if (response.response_metadata or {}).get("finish_reason") == "length":
+                    continue
+                result = review_synthesis(response.content, evidence)
+                if any(key in result for key in ("lead", "chain", "check")):
+                    return compose_incident(evidence, result)
+    except (APIError, TimeoutError, ValueError):
+        pass
+    return compose_incident(evidence, {})
+
+
 async def get_quick_reply(
     query: str,
     history: list[dict[str, str]],
@@ -493,6 +558,10 @@ async def get_quick_reply(
     analysis: bool = False,
     retry_truncated: bool = False,
 ) -> str:
+    if settings.SHARED_QWEN:
+        query = redact(query)
+        if not document_context and (evidence := prepare_incident(query)):
+            return await _incident_analysis(evidence, analysis)
     if not document_context:
         grounded = get_grounded_quick_reply(query)
         if grounded:
@@ -506,7 +575,10 @@ async def get_quick_reply(
     if settings.LLM_MODEL_ONLY:
         prompt = MODEL_REPLY_PROMPT
         if not document_context and max_tokens is None:
-            prompt += " Use up to 110 words." if analysis else " Use up to 75 words."
+            if settings.SHARED_GEMMA:
+                prompt += " Use up to 85 words." if analysis else " Use up to 40 words."
+            else:
+                prompt += " Use up to 110 words." if analysis else " Use up to 75 words."
     if re.search(r"\b(?:duplicat\w*|redeliver\w*)\b", query, re.I) and re.search(
         r"\b(?:messages?|queue|publish\w*|orders?|events?)\b", query, re.I
     ):
@@ -569,6 +641,11 @@ async def get_quick_reply(
     elif supports_thinking and not analysis:
         prompt = prompt.replace("at most 45 words", "at most 90 words")
     identity = project_identity_prompt(query, lfm3=lfm3) if not document_context else None
+    if identity and settings.shared_ollama:
+        return (
+            f"Ops-Pilot is an incident triage assistant built by {PROJECT_DEVELOPER}. "
+            f"It uses {model_name} through Ollama."
+        )
     if identity:
         prompt = identity
     if document_context:
@@ -577,7 +654,17 @@ async def get_quick_reply(
     bullets = requested_bullets(query) if not calculations and not document_context else None
     if bullets:
         prompt += f" Return only {bullets} one-line Markdown bullets. Include examples in the bullets."
-    if not identity and (settings.LLM_MODEL_ONLY or document_context or calculations):
+    if settings.SHARED_QWEN:
+        hints = diagnostic_guidance(query)
+        if hints:
+            prompt += " Diagnostic principles, not observations. " + hints
+        prompt += " " + ANSWER_GUIDANCE + (
+            " Give specific read-only checks first. Never ask for secrets."
+            " Unknown prerequisites block changes. Keep reasoning concise and finish with a direct answer."
+        )
+    elif settings.shared_ollama:
+        prompt += " No commands. State what is unknown. Use only supplied measurements."
+    elif not identity and (settings.LLM_MODEL_ONLY or document_context or calculations):
         prompt += " " + ANSWER_GUIDANCE
     messages = [("system", prompt)]
     recent_messages = [] if identity else history[-2:]
@@ -620,12 +707,20 @@ async def get_quick_reply(
     timeout = settings.LLM_QUICK_TIMEOUT_SECONDS
     if analysis:
         timeout = settings.LLM_ANALYSIS_TIMEOUT_SECONDS
-        if not supports_thinking:
+        if settings.SHARED_QWEN:
+            timeout = min(timeout, 170)
+        elif settings.shared_ollama:
+            timeout = min(timeout, 45)
+        elif not supports_thinking:
             timeout = min(timeout, 18)
-    runner = model.bind(**options)
     async with asyncio.timeout(timeout):
         for attempt in range(2):
-            response = await runner.ainvoke(messages)
+            if settings.SHARED_QWEN:
+                response = await _qwen_response(model, messages, analysis, timeout, max_tokens, attempt)
+                if response is None:
+                    continue
+            else:
+                response = await model.bind(**options).ainvoke(messages)
             metadata = getattr(response, "response_metadata", {}) or {}
             truncated = require_complete and metadata.get("finish_reason") == "length"
             if truncated:
@@ -635,10 +730,16 @@ async def get_quick_reply(
             else:
                 if not isinstance(response.content, str) or not response.content.strip():
                     raise ValueError("The model returned no quick reply.")
+                if settings.SHARED_QWEN:
+                    warning = safety(query, response.content)
+                    if warning:
+                        return warning
                 reply = _review_reply(response.content.strip(), query, add_rollback=not document_context)
                 incomplete = settings.LLM_MODEL_ONLY and read_only and require_complete and INCOMPLETE_CHECKS in reply
                 wrong_format = bool(bullets and not bullet_only(reply, bullets))
-                if attempt or not (incomplete or wrong_format):
+                if settings.shared_ollama and wrong_format:
+                    return "I couldn't verify the requested bullet list. Please ask for one item at a time."
+                if settings.shared_ollama or attempt or not (incomplete or wrong_format):
                     return final_answer(
                         reply, calculations, document_review=is_document_review(query, document_context),
                     )

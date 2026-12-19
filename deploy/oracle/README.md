@@ -2,7 +2,7 @@
 
 This is the account-backed Next.js deployment. Quick Reply and Analysis use LFM3 for each question by default. Generation time depends on the VM and the length of the prompt and answer. On the 1-OCPU profile, open-ended replies can exceed five seconds for Quick Reply and ten seconds for Analysis. SQLite stores email accounts, password hashes, and sessions in a Docker volume. Chat messages stay in the current browser tab. The deployment uses no FastAPI, external database, or Vercel account.
 
-If Agent Matrix already runs on the VM, use the [shared-instance instructions](shared-instance.md).
+For the existing AgentMatrix VM, use [Qwen3 for Ops-Pilot](qwen.md) or [the original shared Gemma setup](shared-instance.md).
 
 ## Prepare the instance
 

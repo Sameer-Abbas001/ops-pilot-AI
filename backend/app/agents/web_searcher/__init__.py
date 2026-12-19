@@ -1,12 +1,21 @@
-from .agent import WebSearcherAgent
-from .models import SearchResult, WebSearchInput, WebSearchOutput
-from .utils import search_to_text, web_search
+"""Resolve public exports lazily so graph jobs do not import the AI stack."""
 
-__all__ = [
-    "WebSearcherAgent",
-    "WebSearchInput",
-    "WebSearchOutput",
-    "SearchResult",
-    "web_search",
-    "search_to_text",
-]
+from importlib import import_module
+
+_exports = {
+    "WebSearcherAgent": ".agent",
+    "SearchResult": ".models",
+    "WebSearchInput": ".models",
+    "WebSearchOutput": ".models",
+    "search_to_text": ".utils",
+    "web_search": ".utils",
+}
+__all__ = list(_exports)
+
+
+def __getattr__(name: str):
+    if name not in _exports:
+        raise AttributeError(name)
+    value = getattr(import_module(_exports[name], __name__), name)
+    globals()[name] = value
+    return value

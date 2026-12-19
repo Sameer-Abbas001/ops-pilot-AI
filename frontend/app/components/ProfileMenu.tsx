@@ -74,7 +74,12 @@ export default function ProfileMenu() {
         {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
       </button>
 
-      {standalone && process.env.NEXT_PUBLIC_SHOW_FULL_SITE === "true" && (
+      {standalone && runtime?.chat_auth_required && !runtime.chat_account ? (
+        <Link href="/login" className="nav-profile-button nav-sign-in">
+          <LogIn size={15} aria-hidden="true" />
+          Sign in
+        </Link>
+      ) : standalone && process.env.NEXT_PUBLIC_SHOW_FULL_SITE === "true" && (
         <Link href="/profile" aria-label="Profile" className="nav-profile-button">
           <User size={14} />
           <span>Profile</span>

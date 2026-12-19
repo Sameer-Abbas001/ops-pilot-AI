@@ -1,136 +1,80 @@
-# Run Ops-Pilot alongside Agent Matrix
+# Ops-Pilot on the existing AgentMatrix Oracle VM
 
-Use the existing OCI VM and HTTPS proxy. Agent Matrix uses its existing Gemma runtime. Ops-Pilot runs its own Liquid LFM3 server on a private Docker network, with a separate API key and accounts volume. Both apps still share the VM's CPU, memory, and disk. [Docker Compose networking](https://docs.docker.com/compose/how-tos/networking/)
+Use one of the two packages. Both connect to AgentMatrix's private Ollama service at `http://ollama:11434` and use `gemma3:270m`. Neither starts a new model server, pulls weights, changes the existing model or publishes a host port. The apps share compute and the inference queue. They do not share accounts, uploads, prompts or chat history. Project-specific behavior comes from prompts, validation and incident rules. No weights were trained.
 
-This deployment includes the website, sign-in, Quick Reply, and Analysis. It uses SQLite for Ops-Pilot accounts. For the agents, document uploads and persistent history, use the [full-stack deployment](full-instance.md).
+| Package | What runs | What to expect |
+| --- | --- | --- |
+| **full** | Web, API, PostgreSQL, Neo4j, Redis, Celery worker and scheduler | Choose this for saved history, document uploads, Full Analysis, graph and optional connectors. Higher memory and disk use. The 1 CPU / 6 GB VM needs a load test. |
+| **lite** | One Next.js service with SQLite accounts | Smallest install. Includes the website, registration, login, Quick Reply, Analysis and numbered text/Markdown question lists. Chat clears on reload. Contact opens the visitor's email app. No full pipeline, database history, office/PDF uploads or external integrations. |
 
-## 1. Check the VM
+The packages are source archives. Docker downloads dependencies and builds images on the server. Build one package at a time. The two modes have separate account stores and do not migrate data from earlier deployments.
 
-SSH into the VM you already use for Agent Matrix. The commands below assume Docker Engine with Compose available to the same Linux user who manages containers on that host.
+## 1. Upload one package
 
-```bash
-uname -m
-nproc
-free -h
-df -h "$HOME" /var/lib/docker
-docker compose version
-docker ps --format 'table {{.Names}}\t{{.Ports}}'
-sudo ss -ltnp | grep -E ':(80|443|3100)\b'
-```
-
-If Docker or Compose is missing and your VM runs Ubuntu, follow the [Docker Engine and Compose installation guide](https://docs.docker.com/engine/install/ubuntu/). Check which proxy serves ports 80 and 443 and whether 3100 is free. If 3100 is in use, choose a free loopback port and set `OPS_PILOT_PORT` in `.oracle.env`. On a 1-OCPU, 6-GB VM, both apps may fit, and both will compete for CPU during concurrent generation. Judge whether it meets your needs with the test in step 5.
-
-## 2. Upload the source and choose a hostname
-
-Copy `ops-pilot-oracle-shared.tar.gz` to the VM. From Windows PowerShell, replace the SSH key path, bundle path, and VM address with your own values. Use the same SSH username you use for Agent Matrix.
+Point a new Ops-Pilot hostname at the same public IP. Keep the existing AgentMatrix hostname unchanged. From PowerShell in the folder with the archive, replace the key path, SSH user and VM address. Use the SSH login that already works for AgentMatrix.
 
 ```powershell
-scp -i "PATH_TO_SSH_KEY" "PATH_TO_BUNDLE" ubuntu@YOUR_VM_IP:~/
-ssh -i "PATH_TO_SSH_KEY" ubuntu@YOUR_VM_IP
+scp -i "PATH_TO_VM_KEY" .\ops-pilot-gemma-full.tar.gz ubuntu@VM_IP:~/
+ssh -i "PATH_TO_VM_KEY" ubuntu@VM_IP
 ```
 
-On the VM, extract the bundle into its own folder. You can also use a checkout that includes the shared deployment files.
+## 2. Check and start
 
-```bash
-mkdir -p ~/ops-pilot
-tar -xzf ~/ops-pilot-oracle-shared.tar.gz -C ~/ops-pilot
-cd ~/ops-pilot
+Use Docker Compose v2.39.4 or a compatible recent version. The full overlay uses `!override`. This assumes the original AgentMatrix Compose services named `agentmatrix`, `ollama` and `caddy` share one Docker network. Use a fresh folder on first install. Replace the example hostname below. For Lite, replace `full` with `lite` in the upload filename and the mode variable.
 
-if [ ! -e .oracle.env ]; then
-  (umask 077; printf 'APP_DOMAIN=%s\nLLM_API_KEY=%s\n' \
-    'ops-pilot.example.com' "$(openssl rand -hex 32)" > .oracle.env)
-fi
-nano .oracle.env
+```sh
+mode=full
+mkdir -p "$HOME/ops-pilot-gemma-$mode"
+cd "$HOME/ops-pilot-gemma-$mode"
+tar -xzf "$HOME/ops-pilot-gemma-$mode.tar.gz"
+sudo docker compose version
+sudo sh deploy/oracle/gemma.sh "$mode" init ops-pilot.example.com
+sudo sh deploy/oracle/gemma.sh "$mode" check
 ```
 
-Set `APP_DOMAIN` to the new Ops-Pilot hostname, such as `ops-pilot.yourdomain.com`, without `https://`. Point its DNS record to the same public IP as Agent Matrix. Keep the generated key in `.oracle.env`. The default model is `lfm3:1.7b-q4_K_M` in both response modes.
+The check verifies the existing model and prints the network, host memory, disk and service list. Stop if Gemma, Caddy or the AgentMatrix API is missing. Review free space and memory before the build. Do not run the old Liquid or AWS startup commands alongside this setup.
 
-## 3. Start only Ops-Pilot and Liquid
+For Full, `sudo nano .gemma-full.env` lets you add optional settings. Preserve the generated database passwords and application keys. Use `CONTACT_SMTP_HOST`, `CONTACT_SMTP_PORT`, `CONTACT_SMTP_SECURITY`, `CONTACT_SMTP_USERNAME`, `CONTACT_SMTP_PASSWORD`, `CONTACT_EMAIL_FROM` and `CONTACT_EMAIL_TO` for mail. OAuth needs the provider client IDs, secrets and correct callback URLs. GitHub and Terraform require working read-only MCP connectors, scoped `GITHUB_TOKEN`, `TERRAFORM_CLOUD_TOKEN`, `TERRAFORM_WORKSPACE` and authorized account IDs in `LIVE_EVIDENCE_USER_IDS`. Only enable `NEO4J_LIVE_EVIDENCE` with a verified live graph. Service health without a provider remains unavailable. Keep credentials off GitHub.
 
-Download and verify the model checkpoint. The checksum is published in the [Liquid AI model file metadata](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/main/LFM3-1.7B-Q4_K_M.gguf).
-
-```bash
-mkdir -p models
-curl -fL --retry 3 -o models/LFM3-1.7B-Q4_K_M.gguf.part \
-  'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf' &&
-printf '%s  %s\n' \
-  '3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4' \
-  'models/LFM3-1.7B-Q4_K_M.gguf.part' | sha256sum -c - &&
-mv models/LFM3-1.7B-Q4_K_M.gguf.part models/LFM3-1.7B-Q4_K_M.gguf
+```sh
+sudo sh deploy/oracle/gemma.sh "$mode" start
 ```
 
-Start the services after the checksum reports `OK`. Use the `ops` function below for subsequent commands from this directory.
+Start builds sequentially and checks app reachability through Caddy's network, the configured model, and a real timed Ollama response. It prints a Caddy block. It does not edit the proxy. Subsequent checks use `verify` instead of `start`. Avoid running both packages at once.
 
-```bash
-ops() {
-  docker compose --project-name ops-pilot-oracle --env-file .oracle.env \
-    -f compose.oracle.yml -f compose.oracle.shared.yml "$@"
+## 3. Add only the new site to the existing Caddyfile
+
+From the **AgentMatrix** repository on the VM, back up `deploy/oci/Caddyfile`. Append the printed block below the existing site. Keep the original site block. Caddy uses a bind-mounted file. The commands below load the edited file through stdin so a file replacement by the editor is visible immediately.
+
+```sh
+cd ~/AgentMatrix-Enterprise-Agentic-RAG
+cp -p deploy/oci/Caddyfile "deploy/oci/Caddyfile.before-ops-$(date +%s)"
+nano deploy/oci/Caddyfile
+am() {
+  sudo docker compose --env-file deploy/oci/.env -f deploy/oci/compose.yml "$@"
 }
-ops config --quiet && ops up -d --build app model
-ops ps
-curl -fsS http://127.0.0.1:3100/api/demo/chat
+am exec -T caddy caddy validate --config - --adapter caddyfile < deploy/oci/Caddyfile &&
+am exec -T caddy caddy reload --config - --adapter caddyfile < deploy/oci/Caddyfile
+curl -fsS https://agent-matrix.duckdns.org/ready
 ```
 
-The loopback URL uses the port selected in step 1. The build and model load can take time. Check the model endpoint from the app container after startup. The command prints the selected model ID while reading its key inside the container.
+Keep Ollama and application ports private. Only the existing Caddy proxy needs public web ports.
 
-```bash
-ops exec -T app node -e 'fetch(process.env.LLM_BASE_URL + "/v1/models", {
-  headers: {Authorization: "Bearer " + process.env.LLM_API_KEY}
-}).then(async response => {
-  if (!response.ok) throw Error("Model endpoint HTTP " + response.status);
-  const models = (await response.json()).data;
-  if (!models.some(model => model.id === process.env.LLM_MODEL)) throw Error("Unexpected model");
-  console.log(process.env.LLM_MODEL);
-}).catch(error => { console.error(error.message); process.exitCode = 1; })'
-```
+## 4. Verify before sharing
 
-If the model is still loading, check `ops logs --tail=80 model` and repeat the command. Expect `lfm3:1.7b-q4_K_M`.
+1. Open your new HTTPS site. Register, sign out, sign back in, and confirm Settings shows Ollama and `gemma3:270m`.
+2. Try both examples, then ask a new question that requires generation. Test both modes. A playbook hit does not measure Gemma speed.
+3. Download `/sample-incident-questions.txt` from your new hostname and upload it in Chat. Check the certificate, memory limit and DNS comparisons. For Full, reload a saved conversation, test a small PDF and Full Analysis, then exercise each configured integration. The shared profile limits converted documents to 4,000 characters. Use shorter extracts for dense logs and code. Small models can miss information or fail a complex structured task. Verify important conclusions against the original evidence.
+4. While Ops-Pilot is busy, ask AgentMatrix a question. Check response times, restarts, free memory and swap. Queued requests can be slow or return busy. Repeat the check with realistic concurrent traffic.
 
-## 4. Add the Ops-Pilot hostname to the existing HTTPS proxy
-
-If Caddy runs on the host, add this block to its existing Caddyfile. Replace the example hostname and port as needed.
-
-```caddyfile
-ops-pilot.yourdomain.com {
-    reverse_proxy 127.0.0.1:3100
-}
-```
-
-Validate and reload the existing Caddy service. If it uses a Caddyfile outside `/etc/caddy/Caddyfile`, use its actual path. [Caddy reverse proxy and reload](https://caddyserver.com/docs/quick-starts/reverse-proxy)
-
-```bash
-sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
-sudo systemctl reload caddy
-```
-
-If your existing proxy runs inside a Docker bridge network, its loopback address refers to that proxy container. Connect the proxy to the Ops-Pilot edge network and use `ops-pilot-app:3000` as the upstream. Replace `YOUR_PROXY_CONTAINER` with the actual proxy container name from `docker ps`. [Docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/)
-
-```bash
-docker network connect ops-pilot-oracle_edge YOUR_PROXY_CONTAINER
-```
-
-Add the external network `ops-pilot-oracle_edge` to the proxy's Compose configuration when you want the attachment to survive container recreation. Preserve its existing network attachments. In its Caddyfile, the new hostname block uses `reverse_proxy ops-pilot-app:3000`. Validate and reload it with your existing proxy service commands. For Nginx or another proxy, use the same upstream address for the applicable host or container setup and provision HTTPS through its existing workflow.
-
-Ops-Pilot's model port 8080 is reachable only on its internal network. The web app's port 3100 is bound to loopback. Public requests enter through the existing HTTPS proxy. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
-
-## 5. Test both apps at the same time
-
-1. Open Ops-Pilot at the new HTTPS hostname, create an account, and open Settings. Confirm the model shows `lfm3:1.7b-q4_K_M`.
-2. Ask one Quick Reply and one Analysis question in Ops-Pilot. Send a chat request to Agent Matrix during Analysis and verify its Gemma reply still completes.
-3. Check elapsed times, memory and whether containers restart. Test with short and typical real questions. The local GPU timings do not establish the VM's 5-second Quick Reply or 10-second Analysis targets.
-
-```bash
-docker stats --no-stream
+```sh
+cd "$HOME/ops-pilot-gemma-$mode"
+sudo sh deploy/oracle/gemma.sh "$mode" verify
+sudo docker stats --no-stream
 free -h
-ops ps
-ops logs --tail=60 app model
-for container in $(ops ps -q app model); do
-  docker inspect --format '{{.Name}} OOMKilled={{.State.OOMKilled}} Restarts={{.RestartCount}}' "$container"
-done
+sudo docker ps -a --filter "label=com.docker.compose.project=ops-pilot-gemma-$mode"
 ```
 
-If coexistence is too slow or a service runs out of memory, stop Ops-Pilot while you review host capacity. This preserves its accounts volume.
+If the VM struggles, remove the new Caddy block and repeat validation and reload. Then run `sudo sh deploy/oracle/gemma.sh "$mode" stop` from the Ops-Pilot folder. This preserves its volumes and leaves AgentMatrix running. Keep the environment file with the corresponding data backups. To switch modes, use a separate directory and update the new site's proxy block.
 
-```bash
-ops stop app model
-```
+Reference guides for [Ollama chat](https://docs.ollama.com/api/chat), [Next.js standalone output](https://nextjs.org/docs/15/app/api-reference/config/next-config-js/output) and [Compose networking](https://docs.docker.com/compose/how-tos/networking/).

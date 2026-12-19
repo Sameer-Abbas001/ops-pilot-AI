@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     LLM_QUICK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
     LLM_FAST_CHAT: bool = False
     LLM_MODEL_ONLY: bool = False
+    SHARED_GEMMA: bool = False
+    SHARED_QWEN: bool = False
+
+    @property
+    def shared_ollama(self) -> bool:
+        return self.SHARED_GEMMA or self.SHARED_QWEN
 
     # OAuth clients
     GOOGLE_OAUTH_CLIENT_ID: str = ""
@@ -94,6 +100,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
+        if self.SHARED_QWEN and (
+            self.LLM_PROVIDER != "ollama" or self.LLM_MODEL != "qwen3:1.7b"
+            or self.LLM_QUICK_MODEL not in ("", self.LLM_MODEL)
+            or self.llm_chat_url != "http://ollama:11434/v1"
+        ):
+            raise ValueError("Shared Qwen requires private Ollama and qwen3:1.7b for both modes.")
+        if self.SHARED_GEMMA and (
+            self.LLM_PROVIDER != "ollama" or self.LLM_MODEL != "gemma3:270m"
+            or self.LLM_QUICK_MODEL not in ("", self.LLM_MODEL)
+        ):
+            raise ValueError("Shared Gemma requires Ollama gemma3:270m for both response modes.")
         if self.APP_ENV == "production":
             if not self.STATELESS_CHAT and (
                 len(self.SECRET_KEY) < 32 or self.SECRET_KEY.lower().startswith("change-me")

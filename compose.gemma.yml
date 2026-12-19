@@ -1,0 +1,47 @@
+name: ops-pilot-gemma
+services:
+  app:
+    build:
+      context: ./frontend
+      dockerfile: ../deploy/oracle/frontend.Dockerfile
+      args:
+        NEXT_PUBLIC_CHAT_ONLY: "true"
+    restart: unless-stopped
+    mem_limit: 640m
+    cpus: 0.65
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+      NEXT_PUBLIC_CHAT_ONLY: "true"
+      NEXT_PUBLIC_SHOW_FULL_SITE: "true"
+      CHAT_AUTH_REQUIRED: "true"
+      CHAT_ALLOW_REGISTRATION: "${CHAT_ALLOW_REGISTRATION:-true}"
+      CHAT_PUBLIC_ORIGIN: "https://${APP_DOMAIN:?Set APP_DOMAIN}"
+      CHAT_DATABASE_PATH: /app/data/accounts.sqlite
+      LLM_PROVIDER: ollama
+      LLM_PRIVATE_HTTP: "true"
+      LLM_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${OPS_MODEL:-gemma3:270m}
+      LLM_QUICK_TIMEOUT_MS: "${OPS_QUICK_MS:-20000}"
+      LLM_ANALYSIS_TIMEOUT_MS: "${OPS_ANALYSIS_MS:-45000}"
+    volumes:
+      - accounts:/app/data
+    networks:
+      agentmatrix:
+        aliases: [ops-pilot-app]
+    logging:
+      options:
+        max-size: 2m
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/demo/chat').then(async r=>{if(!r.ok||(await r.json()).llm_model!==process.env.LLM_MODEL)process.exit(1)})"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_interval: 3s
+      start_period: 30s
+networks:
+  agentmatrix:
+    external: true
+    name: ${AGENTMATRIX_NETWORK:?Set the existing AgentMatrix Docker network}
+volumes:
+  accounts:

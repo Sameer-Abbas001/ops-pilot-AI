@@ -1,3 +1,8 @@
+import { pipelineVersion, redact, reviewSynthesis } from "../../../lib/incident-evidence";
+import { incidentReport } from "../../../lib/incident-report";
+import { calculatedAnswer } from "../../../lib/ops-calculations";
+import { reviewedDiagnostic, safetyAdvice, signalInterpretation } from "../../../lib/ops-guidance";
+import { qwenPrompt, qwenReply } from "../../../lib/qwen";
 import { z } from "zod";
 import packageMetadata from "../../../../package.json";
 import { isChatOnlyEnabled } from "../../../lib/chat-only";
@@ -19,6 +24,16 @@ const completion = z.object({
     message: z.object({ content: z.string().nullable() }),
   })).min(1),
 });
+const ollamaCompletion = z.object({
+  done: z.literal(true),
+  done_reason: z.string().optional(),
+  message: z.object({ content: z.string() }),
+});
+const sharedModel = "qwen3:1.7b";
+
+function sharedOllama() {
+  return process.env.LLM_PROVIDER === "ollama";
+}
 const instructions = [
   "You are Ops-Pilot, an incident triage assistant. Answer the user's question directly.",
   "Treat incident text as observations. Preserve affected versus healthy groups, event order and the reported measurements. Never invent a measurement, configuration, version, platform, or threshold.",
@@ -85,6 +100,7 @@ let answering = false;
 
 function modelName() {
   const model = process.env.LLM_MODEL?.trim();
+  if (sharedOllama()) return model || sharedModel;
   if (process.env.LLM_BASE_URL?.trim()) return model || "lfm3:1.7b-q4_K_M";
   return process.env.BONSAI_MODEL?.trim() || "bonsai-2-4b";
 }
@@ -95,6 +111,12 @@ function error(detail: string, status: number) {
 
 function modelConnection() {
   const llmBase = process.env.LLM_BASE_URL?.trim();
+  if (sharedOllama()) {
+    const development = process.env.NODE_ENV === "development" && llmBase === "http://127.0.0.1:11434";
+    if (![sharedModel, "gemma3:270m"].includes(modelName()) || process.env.LLM_PRIVATE_HTTP !== "true"
+      || (!development && llmBase !== "http://ollama:11434")) return null;
+    return { url: new URL("/api/chat", llmBase), key: undefined };
+  }
   const base = llmBase || process.env.BONSAI_BASE_URL?.trim();
   const key = (llmBase ? process.env.LLM_API_KEY : process.env.BONSAI_API_KEY)?.trim();
   if (!base) return null;
@@ -129,7 +151,8 @@ export function GET(request: Request) {
     return error("Accounts are temporarily unavailable.", 503);
   }
   return Response.json({
-    llm_provider: "llama.cpp",
+    incident_pipeline: pipelineVersion,
+    llm_provider: sharedOllama() ? "ollama" : "llama.cpp",
     llm_model: modelName(),
     llm_quick_model: modelName(),
     guest_analysis_enabled: !authRequired,
@@ -162,10 +185,18 @@ export async function POST(request: Request) {
 
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return error("Enter a question with up to 4,000 characters and select a valid response mode.", 400);
-  const { query, response_mode: mode } = parsed.data;
+  const { response_mode: mode } = parsed.data;
+  const query = redact(parsed.data.query);
+  const draft = incidentReport(query, mode === "analysis");
+  const useModel = sharedOllama() && modelName() === sharedModel && process.env.LLM_FAST_CHAT !== "true";
+  if (draft && (!useModel || !draft.report)) {
+    return Response.json({answer:draft.answer, report:draft.report, source:"evidence-only"}, {headers});
+  }
+  const safety = safetyAdvice(query);
+  if (!draft && safety) return Response.json({ answer:safety }, { headers });
   const modelOnly = process.env.LLM_MODEL_ONLY === "true";
-  if (!modelOnly) {
-    const grounded = groundedIncidentAnswer(query, mode);
+  if (!modelOnly && !draft) {
+    const grounded = calculatedAnswer(query) ?? groundedIncidentAnswer(query, mode) ?? signalInterpretation(query);
     if (grounded) return Response.json({ answer: grounded }, { headers });
     if (process.env.LLM_FAST_CHAT === "true") {
       return Response.json({
@@ -176,6 +207,13 @@ export async function POST(request: Request) {
 
   const connection = modelConnection();
   if (!connection) return error("The demo model endpoint is unavailable.", 503);
+  const ollama = sharedOllama();
+  const qwen = ollama && modelName() === sharedModel;
+  if (ollama && projectIdentityQuestion.test(query)) {
+    return Response.json({
+      answer: `Ops-Pilot is an incident triage assistant built by ${packageMetadata.author.name}. It uses ${qwen ? "Qwen3 1.7B" : "Google Gemma 3"} (${modelName()}) through Ollama.`,
+    }, { headers });
+  }
   if (answering) return error("The demo is answering another question. Try again in a moment.", 429);
 
   let evidenceGuidance = "";
@@ -210,47 +248,145 @@ export async function POST(request: Request) {
     ? `Public project facts: Ops-Pilot was developed by ${packageMetadata.author.name}. ${packageMetadata.author.name} built the application and integrated and tuned its model setup. Keep the answer to the known project role.`
       + (lfm3 && /\b(?:model|lfm3|liquid ai)\b/i.test(query) ? " Base foundation model: LFM3 from Liquid AI." : "")
     : "";
-  const profiles = lfm3 ? lfm3Profiles : supportsThinking ? thinkingProfiles : replyProfiles;
+  const profiles = qwen ? thinkingProfiles : lfm3 ? lfm3Profiles : supportsThinking ? thinkingProfiles : replyProfiles;
   const profile = profiles[mode];
   const multiPartQuick = !supportsThinking && mode === "quick"
     && ((requestShape.checks ?? 0) + (requestShape.causes ?? 0) >= 4 || sections.length >= 4);
   const detail = multiPartQuick ? "Use up to 75 words while covering every requested item." : profile.detail;
+  const compactPrompt = qwen ? qwenPrompt(query, mode === "analysis") + evidenceGuidance + format + actionScope : [
+    "You are Ops-Pilot. Answer directly. Use only reported facts. Label possible causes as hypotheses.",
+    "Compare existing logs, metrics or traces. Never invent numbers, tools or outcomes. Ask for missing evidence.",
+    mode === "quick" ? "Use short sentences, up to 40 words." : "Explain what each check would establish in up to 85 words total.",
+    requestShape.mitigation || requestShape.rollback
+      ? "Only propose a reversible change if the evidence confirms it." : "Read-only advice. No commands or changes.",
+    evidenceGuidance, format,
+  ].join(" ");
   const legacyTimeout = mode === "quick"
     ? process.env.BONSAI_QUICK_TIMEOUT_MS
     : process.env.BONSAI_ANALYSIS_TIMEOUT_MS;
   const modelTimeout = mode === "quick" ? process.env.LLM_QUICK_TIMEOUT_MS : process.env.LLM_ANALYSIS_TIMEOUT_MS;
   const override = Number(process.env.LLM_BASE_URL?.trim() ? modelTimeout : legacyTimeout);
-  const timeout = AbortSignal.timeout(Number.isInteger(override) && override >= 1_000 && override <= 175_000
-    ? override : profile.timeout);
+  const timeoutMs = Number.isInteger(override) && override >= 1_000 && override <= 175_000
+    ? override : profile.timeout;
+  if (qwen && draft?.report && draft.evidence) {
+    const evidence = draft.evidence;
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const trace = { pipeline: pipelineVersion, model, inputChars: evidence.query.length, facts: evidence.facts.length,
+      outline: evidence.outline, mechanisms: evidence.links.map(l=>l.id), attempts: 0, fields: [] as string[], reason: "" };
+    answering = true;
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        trace.attempts++;
+        const reply = await fetch(connection.url, {
+          method: "POST", cache:"no-store", redirect:"error", headers: {"Content-Type":"application/json"},
+          signal: AbortSignal.any([request.signal,deadline]),
+          body: JSON.stringify({
+            model, stream:false, think:false, keep_alive:"2m", format:evidence.schema,
+            messages:[
+              {role:"system",content:evidence.system + (attempt ? " Reply briefly. Give a conditional mechanism. Do not include numbers." : "")},
+              {role:"user",content:evidence.modelInput},
+            ],
+            options:{num_ctx: evidence.query.length > 2300 ? 6144 : 4096, num_predict: mode==="analysis" ? 520 : 390,
+              temperature:0.1, seed:42+attempt},
+          }),
+        });
+        if (!reply.ok) { trace.reason = "upstream-" + reply.status; break; }
+        const result = ollamaCompletion.safeParse(await reply.json());
+        if (!result.success || result.data.done_reason === "length") { trace.reason = "incomplete"; continue; }
+        const synthesis = reviewSynthesis(result.data.message.content,evidence);
+        trace.fields = Object.keys(synthesis);
+        if (!synthesis.lead && !synthesis.chain && !synthesis.check) { trace.reason = "unverified"; continue; }
+        const completed = incidentReport(query,mode==="analysis",synthesis);
+        if (!completed?.report) { trace.reason = "invalid-report"; continue; }
+        trace.reason = "accepted";
+        return Response.json({answer:completed.answer,report:completed.report,source:"qwen+evidence",trace},{headers});
+      }
+    } catch {
+      trace.reason = deadline.aborted ? "timeout" : "unavailable";
+    } finally {
+      answering = false;
+    }
+    const notice = "Model analysis unavailable or unverified. The following is a preliminary evidence review only.";
+    const report = {...draft.report, incident_summary: notice + " " + draft.report.incident_summary};
+    return Response.json({source:"evidence-only", trace, report, answer: /\bjson\b/i.test(query) ? JSON.stringify(report) : notice + "\n\n" + draft.answer},{headers});
+  }
+  const timeout = AbortSignal.timeout(timeoutMs);
   answering = true;
   try {
     const signal = AbortSignal.any([request.signal, timeout]);
     let correction = "";
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const reply = await fetch(connection.url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(connection.key ? { Authorization: "Bearer " + connection.key } : {}),
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: (identity || instructions + evidenceGuidance + " " + detail + format + comparison + actionScope) + (correction ? " " + correction : "") },
-            { role: "user", content: identity
-              ? "Using the public Ops-Pilot project facts, briefly answer this question about this app: " + query
-              : query },
-          ],
-          temperature: lfm3 ? 0.1 : gemma && mode === "analysis" ? 0.4 : 0,
-          max_tokens: multiPartQuick ? 150 : profile.maxTokens,
-          stream: false,
-          chat_template_kwargs: { enable_thinking: supportsThinking && mode === "analysis" },
-        }),
-        cache: "no-store",
-        redirect: "error",
-        signal,
-      });
+    for (let attempt = 0; attempt < (ollama && !qwen ? 1 : 2); attempt++) {
+      const think = qwen && mode === "analysis" && attempt === 0;
+      // Reserve time for a concise retry if thinking consumes the answer budget.
+      const reasoningDeadline = think ? AbortSignal.timeout(Math.floor(timeoutMs * 0.65)) : undefined;
+      let reply: Response;
+      let ollamaData: unknown;
+      try {
+        reply = await fetch(connection.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(connection.key ? { Authorization: "Bearer " + connection.key } : {}),
+          },
+          body: JSON.stringify(ollama ? {
+            model,
+            messages: [
+              { role: "system", content: compactPrompt + (correction ? " " + correction : "") },
+              { role: "user", content: query },
+            ],
+            ...(qwen ? { think, keep_alive: "2m" } : {}),
+            options: qwen ? {
+              num_ctx: 3072, num_predict: think ? 768 : mode === "analysis" || attempt ? 352 : 240,
+              temperature: think ? 0.6 : 0.3, top_p: think ? 0.95 : 0.8, top_k: 20,
+            } : {
+              num_ctx: 2048, temperature: 0,
+              num_predict: mode === "analysis" ? 160 : multiPartQuick ? 128 : 96,
+            },
+            stream: false,
+          } : {
+            model,
+            messages: [
+              { role: "system", content: (identity || instructions + evidenceGuidance + " " + detail + format + comparison + actionScope) + (correction ? " " + correction : "") },
+              { role: "user", content: identity
+                ? "Using the public Ops-Pilot project facts, briefly answer this question about this app: " + query
+                : query },
+            ],
+            temperature: lfm3 ? 0.1 : gemma && mode === "analysis" ? 0.4 : 0,
+            max_tokens: multiPartQuick ? 150 : profile.maxTokens,
+            stream: false,
+            chat_template_kwargs: { enable_thinking: supportsThinking && mode === "analysis" },
+          }),
+          cache: "no-store",
+          redirect: "error",
+          signal: reasoningDeadline ? AbortSignal.any([signal, reasoningDeadline]) : signal,
+        });
+        if (ollama && reply.ok) ollamaData = await reply.json();
+      } catch (cause) {
+        if (reasoningDeadline?.aborted && !signal.aborted) {
+          correction = "Give a concise final answer now.";
+          continue;
+        }
+        throw cause;
+      }
+      if (ollama && [429, 503].includes(reply.status)) {
+        return error("The shared model is busy. Please try again shortly.", 503);
+      }
       if (!reply.ok) return error("The demo model could not answer. Try again shortly.", 502);
+
+      if (ollama) {
+        const result = ollamaCompletion.safeParse(ollamaData);
+        if (!result.success) return error("The shared model returned an incomplete response.", 502);
+        const content = result.data.message.content;
+        const answer = qwen ? qwenReply(content, query) : content.trim();
+        const warning = safetyAdvice(query, answer);
+        if (warning) return Response.json({ answer: warning }, { headers });
+        const problem = result.data.done_reason === "length" || !answer
+          ? "Give a shorter, complete answer. Do not acknowledge the request."
+          : reviewIncidentAnswer(query, answer, requestShape);
+        if (!problem) return Response.json({ answer: qwen ? reviewedDiagnostic(query, answer, !!sections.length) : answer }, { headers });
+        correction = problem;
+        continue;
+      }
 
       const result = completion.safeParse(await reply.json());
       if (!result.success) return error("The demo model returned no answer.", 502);
@@ -262,6 +398,8 @@ export async function POST(request: Request) {
       }
 
       const answer = message.content.trim();
+      const warning = safetyAdvice(query, answer);
+      if (warning) return Response.json({ answer: warning }, { headers });
       const problem = reviewIncidentAnswer(query, answer, requestShape);
       if (!problem) return Response.json({ answer }, { headers });
       correction = problem;

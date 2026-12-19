@@ -17,6 +17,8 @@
 
 Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orchestrator coordinates twelve specialist AI agents that classify incidents, traverse a service dependency knowledge graph, scan repositories and Terraform state, analyse telemetry, identify root causes, and generate actionable remediation plans — all streamed in real time to the operator via Server-Sent Events.
 
+**Shared Oracle VM** — [Run Ops-Pilot with Qwen3 1.7B alongside AgentMatrix](deploy/oracle/qwen.md).
+
 <img width="1918" height="921" alt="Opspilot 1" src="https://github.com/user-attachments/assets/a13e19cd-2e8f-4b64-8b00-ea41c9cd17a7" />
 
 <img width="1914" height="912" alt="Opspilot 0" src="https://github.com/user-attachments/assets/a07f18cb-3499-4499-942b-5d70b290f8b5" />
@@ -25,7 +27,8 @@ Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orc
 
 ## Table of Contents
 
-- [Oracle Cloud deployment](deploy/oracle/README.md)
+- [Share AgentMatrix’s existing Oracle VM and Gemma 3 model](deploy/oracle/shared-instance.md)
+- [Standalone Oracle Cloud deployment](deploy/oracle/README.md)
 - [Next.js chat without FastAPI](#nextjs-chat-without-fastapi)
 - [Try the hosted demo](#try-the-hosted-demo)
 - [Layout](#layout)

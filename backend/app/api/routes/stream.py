@@ -31,7 +31,7 @@ from logger import logger
 from settings import settings
 
 router = APIRouter()
-_stateless_analysis = asyncio.Lock()
+_analysis_slot = asyncio.Lock()
 
 
 def _stream_event(event: str, data: dict) -> dict[str, str]:
@@ -60,6 +60,9 @@ async def stream_incident(
         current_user = None
     elif current_user is None and (not settings.ALLOW_GUEST_ANALYSIS or payload.session_id):
         raise HTTPException(401, "Sign in to analyze incidents or continue a saved chat.")
+
+    if settings.shared_ollama and _analysis_slot.locked():
+        raise HTTPException(429, "Ops-Pilot is answering another question. Try again in a moment.")
 
     try:
         safe_query = apply_guardrails(payload.query, length_limit=settings.MAX_QUERY_LENGTH)
@@ -211,16 +214,16 @@ async def stream_incident(
         yield {"event": result.event, "data": result.model_dump_json()}
         yield _stream_event("done", {"session_id": session_id})
 
-    async def run_stateless_turn():
-        if _stateless_analysis.locked():
+    async def run_limited_turn():
+        if _analysis_slot.locked():
             yield _stream_event("error_event", {
-                "detail": "The demo is answering another question. Try again in a moment.",
+                "detail": "Ops-Pilot is answering another question. Try again in a moment.",
                 "code": "DEMO_BUSY",
             })
             return
-        async with _stateless_analysis, aclosing(generator()) as events:
+        async with _analysis_slot, aclosing(generator()) as events:
             async for event in events:
                 yield event
 
-    events = run_stateless_turn() if stateless else generator()
+    events = run_limited_turn() if stateless or settings.shared_ollama else generator()
     return EventSourceResponse(events, headers={"Cache-Control": "no-store"}, send_timeout=20)

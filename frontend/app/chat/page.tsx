@@ -40,7 +40,8 @@ import {
   X,
 } from "lucide-react";
 import NavBar from "../components/NavBar";
-import ChatAccountForm, { ChatSignOutButton } from "../components/ChatAccountForm";
+import ChatAccountPage, { ChatSignOutButton } from "../components/ChatAccountForm";
+import { isChatOnlyEnabled } from "../lib/chat-only";
 import { useRuntimeSettings } from "../components/RuntimeSettingsProvider";
 import "./workspace.css";
 import {
@@ -1754,15 +1755,8 @@ export default function ChatPage() {
     }
   }
 
-  if (chatAuth && !runtime?.chat_account) {
-    return (
-      <div className="incident-workspace min-h-screen text-chrome">
-        <NavBar variant="workspace" />
-        <main className="workspace-shell">
-          <ChatAccountForm registrationEnabled={runtime?.chat_registration_enabled === true} />
-        </main>
-      </div>
-    );
+  if (isChatOnlyEnabled() && (!runtime || (chatAuth && !runtime.chat_account))) {
+    return <ChatAccountPage />;
   }
 
   if (!activeSession) return null;

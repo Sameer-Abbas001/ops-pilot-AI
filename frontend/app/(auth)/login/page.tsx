@@ -10,7 +10,14 @@ import { exampleHref, readExample, type IncidentExampleId } from "../../lib/exam
 import NavBar from "../../components/NavBar";
 import PageFooter from "../../components/PageFooter";
 
+import { isChatOnlyEnabled } from "../../lib/chat-only";
+import ChatAccountPage from "../../components/ChatAccountForm";
+
 export default function LoginPage() {
+  return isChatOnlyEnabled() ? <ChatAccountPage /> : <FullLoginPage />;
+}
+
+function FullLoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

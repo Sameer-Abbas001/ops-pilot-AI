@@ -4,7 +4,7 @@ const destructive = /\b(?:mkfs(?:\.[a-z\d]+)?|wipefs|blkdiscard|fdisk|parted)\s+
 const unsafeAdvice = /\b(?:truncate|wipe|format|overwrite)\b[^.!?\n]{0,60}\b(?:block device|raw disk|partition)\b|\b(?:delete (?:all|the oldest) logs|restart (?:all|every) (?:pods?|services?)|force[- ]drain)\b/i;
 const credentialExposure = /\b(?:inspect|print|paste|dump|share|copy)\b[^.!?\n]{0,50}\b(?:authorization header|private signing key|(?:raw|full) (?:token|credentials?|password))\b/i;
 const stateChange = /\b(?:kubectl\s+(?:delete|apply|patch|scale|cordon|drain|rollout\s+(?:restart|undo))|systemctl\s+(?:start|stop|restart|enable|disable))\b/i;
-const headings = /^(?:#{1,6}[ \t]+)?(?:\*\*)?(Hypothesis|Plausible causes|Read-only checks|Evidence needed|Conditional mitigation|Rollback condition)(?![a-z0-9 -])(?:[ \t]*:)?(?:\*\*)?[ \t]*:?[ \t]*([^\n]*)/gim;
+const headings = /^(?:#{1,6}[ \t]+)?(?:\*\*)?(Hypothesis|Plausible causes|Read-only checks|Evidence needed|Conditional mitigation|Rollback condition)(?=[ \t]*(?:[:*]|$))(?:[ \t]*:)?(?:\*\*)?[ \t]*:?[ \t]*([^\n]*)/gim;
 
 function numberedItems(section: string | undefined) {
   return section?.match(/^[ \t]*\d{1,2}[.)][ \t]+\S/gm)?.length ?? 0;

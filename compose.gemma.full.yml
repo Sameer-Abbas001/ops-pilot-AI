@@ -1,0 +1,100 @@
+# Merge with compose.aws.yml. Only the application services join AgentMatrix.
+name: ops-pilot-gemma-full
+
+x-shared: &shared
+  SHARED_GEMMA: "${OPS_GEMMA:-true}"
+  SHARED_QWEN: "${OPS_QWEN:-false}"
+  LLM_PROVIDER: ollama
+  LLM_BASE_URL: http://ollama:11434
+  LLM_MODEL: ${OPS_MODEL:-gemma3:270m}
+  LLM_QUICK_MODEL: ${OPS_MODEL:-gemma3:270m}
+  LLM_MODEL_ONLY: "true"
+  LLM_STREAMING: "false"
+  LLM_MAX_RETRIES: "0"
+  LLM_MAX_TOKENS: "448"
+  LLM_QUICK_MAX_TOKENS: "${OPS_QUICK_TOKENS:-112}"
+  LLM_QUICK_TIMEOUT_SECONDS: "${OPS_QUICK_SECONDS:-20}"
+  LLM_ANALYSIS_TIMEOUT_SECONDS: "180"
+  LLM_TIMEOUT_SECONDS: "${OPS_TIMEOUT_SECONDS:-60}"
+  MAX_DOCUMENT_CONTEXT_LENGTH: "4000"
+  CREWAI_TRACING_ENABLED: "false"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+
+services:
+  ollama:
+    profiles: [unused]
+  ollama-model:
+    profiles: [unused]
+  caddy:
+    profiles: [unused]
+  frontend:
+    image: ops-pilot-web:gemma-full
+    build:
+      dockerfile: ../deploy/oracle/frontend.Dockerfile
+    networks:
+      agentmatrix:
+        aliases: [ops-pilot-web]
+    mem_limit: 384m
+    environment:
+      NODE_OPTIONS: --max-old-space-size=192
+  migrate:
+    image: ops-pilot-api:gemma-full
+    environment: *shared
+  backend:
+    image: ops-pilot-api:gemma-full
+    networks:
+      agentmatrix:
+        aliases: [ops-pilot-api]
+    depends_on: !override
+      migrate:
+        condition: service_completed_successfully
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    mem_limit: 1600m
+    environment:
+      <<: *shared
+      NEO4J_LIVE_EVIDENCE: ${NEO4J_LIVE_EVIDENCE:-false}
+      LIVE_EVIDENCE_USER_IDS: ${LIVE_EVIDENCE_USER_IDS:-}
+      NEO4J_URI: ${OPS_PILOT_EVIDENCE_NEO4J_URI:-bolt://neo4j:7687}
+      NEO4J_USERNAME: ${OPS_PILOT_EVIDENCE_NEO4J_USER:-neo4j}
+      NEO4J_PASSWORD: ${OPS_PILOT_EVIDENCE_NEO4J_PASSWORD:-${NEO4J_PASSWORD}}
+      CONTACT_SMTP_HOST: ${CONTACT_SMTP_HOST:-}
+      CONTACT_SMTP_PORT: ${CONTACT_SMTP_PORT:-587}
+      CONTACT_SMTP_SECURITY: ${CONTACT_SMTP_SECURITY:-starttls}
+      CONTACT_SMTP_USERNAME: ${CONTACT_SMTP_USERNAME:-}
+      CONTACT_SMTP_PASSWORD: ${CONTACT_SMTP_PASSWORD:-}
+      CONTACT_EMAIL_FROM: ${CONTACT_EMAIL_FROM:-}
+      CONTACT_EMAIL_TO: ${CONTACT_EMAIL_TO:-}
+    healthcheck:
+      start_period: 120s
+  celery-worker:
+    image: ops-pilot-api:gemma-full
+    environment: *shared
+    command: ["celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=warning", "--pool=solo", "--concurrency=1"]
+    mem_limit: 512m
+  celery-beat:
+    image: ops-pilot-api:gemma-full
+    environment: *shared
+    mem_limit: 256m
+  neo4j:
+    mem_limit: 1024m
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 128m
+    healthcheck:
+      interval: 60s
+      start_period: 120s
+  postgres:
+    mem_limit: 384m
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=40"]
+  redis:
+    mem_limit: 128m
+networks:
+  agentmatrix:
+    external: true
+    name: ${AGENTMATRIX_NETWORK:?Set the existing AgentMatrix Docker network}

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from app.core import BaseAgent, format_prompt
+from app.agents.shared_evidence import local_diagnostics
 from mcp_servers.mcp_client_manager import MCPClientManager
 from settings import settings
 
@@ -74,6 +75,12 @@ class OpsAnalystAgent(BaseAgent):
 
     async def run(self, inp: OpsAnalystInput) -> OpsAnalystOutput:
         self._log(f"task={inp.task.value} service={inp.service_name}")
+
+        if settings.shared_ollama:
+            result, used = await local_diagnostics(inp.task.value, inp.payload, inp.service_name)
+            return OpsAnalystOutput(
+                task=inp.task.value, service_name=inp.service_name, result=result, tools_used=used,
+            )
 
         await self._initialize()
 

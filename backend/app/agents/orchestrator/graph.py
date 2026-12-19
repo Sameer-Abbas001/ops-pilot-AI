@@ -93,6 +93,11 @@ class IncidentOrchestrator:
         enabled = (DEFAULT_ENABLED_AGENTS if enabled_agents is None else enabled_agents) | REQUIRED_AGENTS
         if not allow_live_evidence:
             enabled -= {"repo_scout", "terraform_scout", "web_searcher"}
+        if settings.shared_ollama:
+            if not settings.GITHUB_TOKEN:
+                enabled.discard("repo_scout")
+            if not settings.TERRAFORM_CLOUD_TOKEN:
+                enabled.discard("terraform_scout")
         if state.document_context and enabled_agents is None:
             enabled.add("document_processor")
         deadline = asyncio.get_running_loop().time() + settings.LLM_ANALYSIS_TIMEOUT_SECONDS
@@ -866,6 +871,7 @@ class IncidentOrchestrator:
                     incident_type=state.incident_type or "unknown",
                     query=effective_query,
                     deployment_version=state.deployment_version,
+                    evidence=web_context,
                     graph_summary=state.graph_context.get("graph_summary", ""),
                 )
                 web_context = f"{web_context}\n\n=== CrewAI Intelligence Report ===\n{crew_report}"

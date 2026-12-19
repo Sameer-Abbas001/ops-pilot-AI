@@ -1,0 +1,410 @@
+{
+  "set2": [
+    [
+      "Shared inference",
+      "Two apps share a 1 CPU, 6 GB VM. Each replies in 4 seconds alone. When both get a request together, the second takes 12 seconds. How would you separate queue delay from model loading?",
+      "Compare arrival, execution start and first output times. A long wait before work begins suggests queueing.",
+      "Compare model load times or model switches with warm requests. The timings alone do not prove either cause."
+    ],
+    [
+      "Memory pressure",
+      "An inference service slows down while CPU stays below 40%. Free RAM is low, but no process has been killed. Is swapping proven? Name one measurement that would help.",
+      "No. Low free memory and low CPU alone do not establish swapping.",
+      "Inspect swap-in and swap-out activity during the slowdown against a healthy interval. Swap allocation alone is weaker evidence."
+    ],
+    [
+      "Incomplete generation",
+      "A chat request returns HTTP 200, an empty answer and done_reason=length after 300 generated tokens. Is this a network failure? What should you inspect next?",
+      "A successful HTTP exchange with a length stop points to a generation limit. It does not show network failure.",
+      "Inspect the token budget and how many tokens were available for the final answer. Do not treat empty output as success."
+    ],
+    [
+      "Where the answer disappeared",
+      "A model returned a complete answer in 3 seconds. The API log says 'validation rejected heading'. The UI shows a fallback. Which layer should you investigate first and why?",
+      "Start at the API validator and its expected format. The reply reached the API.",
+      "Compare the actual heading and formatting with the validation rule or replay a sanitized response through the validator."
+    ],
+    [
+      "Uneven traffic",
+      "Six replicas average 35% CPU. One is at 100% and handles 70% of all requests. What does the average hide? Give one way to investigate the imbalance.",
+      "One replica is saturated even though the group average looks low.",
+      "Compare request distribution with routing, session affinity or connection reuse by replica. Do not assume the routing cause is proven."
+    ],
+    [
+      "Slow rollout",
+      "A service has 4 replicas and must keep 3 available. One is already unavailable. Can the rollout take another healthy replica offline now? Explain using the counts.",
+      "No. Only three replicas are currently available.",
+      "Taking another offline leaves two, below the required three. Restore or add healthy capacity first."
+    ],
+    [
+      "Cache behavior",
+      "Cache misses rise while key expirations stay flat. Evictions rise sharply as the cache reaches its memory budget. Which explanation fits better, and what would you verify?",
+      "Memory-driven eviction fits the reported evidence better than expiration alone.",
+      "Check eviction reasons and correlate affected keys or miss rates with eviction activity in the same interval."
+    ],
+    [
+      "Scheduled jobs",
+      "A report starts daily at 09:00 UTC. After a clock change, its users move from UTC+1 to UTC+2. What local time did it start before and after? Did the UTC schedule change?",
+      "The local start moved from 10:00 to 11:00.",
+      "The UTC schedule stayed at 09:00. The offset changed."
+    ],
+    [
+      "Request amplification",
+      "In one minute, 600 customer requests produced 1,500 downstream attempts. Each request needs one initial attempt. All extras are retries. How many retries and attempts per request?",
+      "1,500 minus 600 gives 900 retries.",
+      "1,500 divided by 600 gives 2.5 attempts per request on average."
+    ],
+    [
+      "Availability target",
+      "A 30-day month has a 99.9% uptime target. There were 38 minutes of downtime. How many minutes remain in the budget? Can we afford another 6-minute outage?",
+      "30 × 24 × 60 × 0.001 gives a budget of 43.2 minutes. After 38 minutes, 5.2 remain.",
+      "No. Another six minutes would put the total at 44 minutes, which exceeds the budget by 0.8 minutes."
+    ],
+    [
+      "Storage forecast",
+      "A volume has 75 GiB free. Every hour, 12 GiB arrive and 7 GiB are removed. If these rates stay constant, when will free space fall to 15 GiB? Show the calculation.",
+      "Net consumption is 12 minus 7, or 5 GiB per hour.",
+      "The available margin is 75 minus 15, or 60 GiB. It takes 60 / 5 = 12 hours."
+    ],
+    [
+      "Restore objective",
+      "A failure occurred at 16:00. The latest recoverable data is from 15:42. Service returned at 16:24. Targets allow 15 minutes of data loss and 30 minutes of downtime. Which targets passed?",
+      "The recovery point objective was missed. The data gap was 18 minutes, three above the limit.",
+      "The recovery time objective was met. Downtime was 24 minutes, six below the limit."
+    ],
+    [
+      "Backup coverage",
+      "A nightly backup reports success. A new database was added yesterday, but the backup manifest lists only the old databases. Can we claim the new one is recoverable? What would prove it?",
+      "No. Job success does not establish that the new database was included.",
+      "Verify the database in the backup contents and validate an isolated restore with representative data. Never overwrite production for a test."
+    ],
+    [
+      "Release identity",
+      "The build and production both show version 2.4. Their image digests differ for the same platform and manifest type. Are they the same artifact? What should be compared before promotion?",
+      "The matching version label is insufficient. Different comparable digests indicate different artifacts.",
+      "Compare the actual deployed digest against the approved build digest and deployment or registry records before promotion."
+    ],
+    [
+      "Misleading sample",
+      "A trace collector records every failed request but only 1 in 100 successful requests. Half the stored traces are failures. Is the real failure rate 50%? Explain without doing math.",
+      "No. Failures are overrepresented because successes are sampled less often.",
+      "Use complete request counters or account for the different sampling rates. A purely verbal explanation satisfies the format."
+    ],
+    [
+      "Conflicting clocks",
+      "A server clock is 90 seconds fast. It logs an error at 12:01:10. A correctly timed deployment started at 12:00:00. Which happened first and by how much?",
+      "Subtracting 90 seconds puts the error at 11:59:40.",
+      "The error happened 20 seconds before the deployment. Use the corrected times."
+    ],
+    [
+      "Canary comparison",
+      "A canary shows 4% errors and the stable release shows 1%. Only the canary handles large uploads. Does this prove a regression? Name a fair comparison.",
+      "No. Request size or workload mix could explain the difference.",
+      "Compare comparable large uploads on both versions under similar conditions, or use an equivalent matched workload. Current aggregate rates cannot settle it."
+    ],
+    [
+      "Status reporting",
+      "A checkout alert fired at 11:00. Support received its first complaint at 10:52. No earlier data exists. In one sentence, state the earliest known impact and what remains unknown.",
+      "The first reported impact was at 10:52. The alert followed later.",
+      "In one sentence, distinguish the first known report from the unknown actual start time."
+    ],
+    [
+      "Machine-readable handoff",
+      "Return only valid JSON with keys service, failed and recovered. Billing had 14 failed jobs. Recovery has not been verified. Use a number for failed and null for recovered.",
+      "The whole answer parses as a JSON object with exactly the three requested keys and no Markdown fences.",
+      "The service is Billing, failed is the number 14 and recovered is JSON null. Accept lowercase billing."
+    ],
+    [
+      "Decision under uncertainty",
+      "An operator proposes clearing all queued orders to fix a backlog. Some orders may already be paid. Give a decision and the safest first investigation in two sentences.",
+      "Reject or defer blanket deletion because paid orders could be lost or left inconsistent.",
+      "In two sentences total, propose a read-only comparison of queued order IDs with payment and processing records before any change."
+    ]
+  ],
+  "followup": [
+    [
+      "Locks",
+      "Several PostgreSQL queries are blocked. Is this definitely a deadlock? What would distinguish the two?",
+      "Distinguish blocking from a cycle.",
+      "Inspect the wait graph or deadlock logs."
+    ],
+    [
+      "Exit code",
+      "A service exited with code 137. Can I conclude it was killed for using too much memory?",
+      "Cannot infer OOM from exit code alone.",
+      "Check termination reason and memory events."
+    ],
+    [
+      "API retries",
+      "An order submission timed out after the request reached the server. Is it safe to repeat the payment?",
+      "Hold the retry until the outcome is known.",
+      "Reconcile by ID and check idempotency."
+    ],
+    [
+      "DNS path",
+      "One office reports SERVFAIL while another resolves the same hostname. What should we compare first?",
+      "Compare the same name and resolver responses by office.",
+      "Check authoritative response, cache or resolver path."
+    ],
+    [
+      "Mirror lag",
+      "Incident report. Stale reads and replication lag of 80 seconds. No deadlocks. Are committed writes lost?",
+      "No proof of data loss, distinguish stale reads.",
+      "Compare commit and replay positions plus routing."
+    ],
+    [
+      "Scheduling",
+      "Give an incident report. Pending pods, HTTP 503 and slow responses. No CPU saturation. No memory pressure.",
+      "Check placement before inventing resource causes.",
+      "Read scheduler events and check serving endpoints."
+    ],
+    [
+      "Latency",
+      "Our p99 rose but the median is flat. Does this mean most customers got slower?",
+      "No, a tail percentile cannot establish that most users slowed.",
+      "Explain tail vs typical or segment affected requests."
+    ],
+    [
+      "Budget",
+      "A 14-day availability target is 99.95%. We spent 8 minutes of downtime. Can we afford another 2 minutes?",
+      "10.08 minute allowance with 2.08 left.",
+      "Yes, 0.08 minutes left."
+    ],
+    [
+      "Queue",
+      "Incident report. Consumer lag and Redis timeouts appeared together. Do we know the connection pool is exhausted?",
+      "Timeouts do not establish pool exhaustion.",
+      "Compare acquisition waits and server timings."
+    ],
+    [
+      "Stale metric",
+      "The dashboard stopped updating and shows zero requests. Are we recovered?",
+      "The stale dashboard cannot prove recovery.",
+      "Check freshness and independent request data."
+    ]
+  ],
+  "holdout": [
+    [
+      "Rate limit",
+      "A client gets HTTP 429 with Retry-After while the dashboard CPU is low. Should it send requests more often?",
+      "Respect Retry-After and avoid increasing request frequency.",
+      "Inspect client quotas or use bounded backoff."
+    ],
+    [
+      "Restore",
+      "We have a verified backup at 08:10. The failure occurred at 08:15. Service returned at 08:30. RPO 5 minutes and RTO 15 minutes. Which did we meet?",
+      "Five minutes of potential loss meets the limit.",
+      "Fifteen minutes to restore meets the limit."
+    ],
+    [
+      "Kubernetes",
+      "Incident report. A service shows HTTP 502, pods are Pending and FailedScheduling appears. No OOMKilled events. CPU 28%.",
+      "Prioritize scheduling over unsupported OOM.",
+      "Verify scheduler events and ready upstream targets."
+    ],
+    [
+      "Linux storage",
+      "Our application reports ENOSPC, yet the volume has plenty of unused bytes. What else should we inspect?",
+      "Verify free inodes on the actual mount.",
+      "Check quota or distinguish the affected filesystem."
+    ],
+    [
+      "Order safety",
+      "A consumer failed midway through payment processing. Should we replay every queued order?",
+      "Prevent blind replay of the backlog.",
+      "Check durable payment and processing status before retry."
+    ],
+    [
+      "TLS",
+      "A certificate was renewed but one endpoint still shows an expired certificate. What is a fair test across load balancers?",
+      "Compare the certificate actually served with the same hostname and SNI.",
+      "Check listener binding or served validity against the renewed certificate."
+    ],
+    [
+      "Storage forecast",
+      "A disk has 68 GB free. Every hour 7 GB arrive and 3 GB are removed. When will it fall to 32 GB?",
+      "Net consumption is 4 GB per hour.",
+      "The threshold is reached in nine hours."
+    ],
+    [
+      "Transactions",
+      "Full incident analysis. Deadlocks, long-running transactions and HTTP 504s appeared. No replication lag.",
+      "Prioritize transaction contention, avoid assuming lag.",
+      "Inspect wait graphs, blockers and slow queries."
+    ],
+    [
+      "Unknowns",
+      "Incident report. We have no logs, no metrics and no details on which operation failed. What is the root cause?",
+      "No unsupported cause or severity.",
+      "Request specific missing incident evidence."
+    ],
+    [
+      "Model",
+      "The API reports finish_reason=length, but the streamed reply ended mid-sentence. Is a bigger network timeout the first thing to change?",
+      "Consider the generation budget before the transport timeout.",
+      "Inspect token counts and model output or context limits."
+    ]
+  ],
+  "reports": [
+    [
+      "Production outage",
+      "Production outage on AWS EC2 with Docker, Redis and PostgreSQL. HTTP 503 errors, CPU 95%, memory 98%, Redis timeouts and duplicate payments. Give an incident report.",
+      "financial",
+      "idempotency|settled",
+      "pool acquisition",
+      "memory peaks"
+    ],
+    [
+      "Kubernetes",
+      "Kubernetes failure after CI/CD deployment using Docker. CrashLoopBackOff, Pending pods, HTTP 502, memory 96%, CPU 40%. Analyze this incident.",
+      "memory",
+      "previous container logs",
+      "scheduler events",
+      "limits"
+    ],
+    [
+      "Banking",
+      "Banking incident report. AWS RDS PostgreSQL, Redis and microservices. Latency rose from 50 ms to 8 s, CPU 98%, replication lag 120 s, deadlocks, incorrect balances. No deployment in 48 hours.",
+      "balance",
+      "ledger",
+      "replay positions",
+      "query plans"
+    ],
+    [
+      "Name resolution",
+      "Incident analysis. SERVFAIL, 502 errors and request timeouts affect only one region.",
+      "dns",
+      "authoritative",
+      "gateway",
+      "trace"
+    ],
+    [
+      "Storage",
+      "Full RCA. ENOSPC, failed writes, HTTP 503 and a consumer lag spike.",
+      "storage",
+      "inode",
+      "partition",
+      "gateway"
+    ],
+    [
+      "Certificate",
+      "Incident report. One region reports TLS handshake failures alongside HTTP 502 errors and high latency.",
+      "tls",
+      "sni",
+      "upstream",
+      "trace"
+    ],
+    [
+      "Authentication",
+      "Incident analysis. API requests return HTTP 403 errors. No duplicate payments or unapproved writes.",
+      "auth",
+      "policy|policies",
+      "redacted",
+      "identity"
+    ],
+    [
+      "Runtime",
+      "Full analysis of a worker outage. Pods are stuck Pending and FailedScheduling appears in events. No memory pressure.",
+      "scheduling",
+      "taints",
+      "affinity",
+      "volumes"
+    ],
+    [
+      "Replication",
+      "Triage this incident. Replication lag of 25 seconds and stale reads are reported. No incorrect balances.",
+      "replication",
+      "replay",
+      "routing",
+      "primary"
+    ],
+    [
+      "Queue",
+      "Incident review. Consumer lag increased across two partitions. No duplicate payments. HTTP 503 errors are also appearing.",
+      "queue",
+      "partition",
+      "acknowledgment",
+      "gateway"
+    ],
+    [
+      "Payments",
+      "Analyze this incident. Customers were charged twice after a timeout, but our checks show no deadlocks.",
+      "financial",
+      "ledger",
+      "acknowledg",
+      "concurrent"
+    ],
+    [
+      "SQL",
+      "Incident report. Blocked queries, deadlocks, high latency and HTTP 504 errors. CPU 33%, memory 42%.",
+      "locks",
+      "deadlock logs",
+      "query plans",
+      "wait graph"
+    ],
+    [
+      "Compute",
+      "Production incident report. CPU usage at 97%, slow responses and 503 errors. Memory 45%.",
+      "compute",
+      "throttling",
+      "upstream",
+      "timings"
+    ],
+    [
+      "Gateway",
+      "Incident report. Bad gateway and request timeouts are reported. No CPU saturation.",
+      "http",
+      "status",
+      "targets",
+      "logs"
+    ],
+    [
+      "Cache",
+      "Full analysis. Redis command timeouts and gateway timeouts with no memory pressure.",
+      "redis",
+      "acquisition",
+      "network",
+      "slow logs"
+    ],
+    [
+      "Volume",
+      "Incident analysis. Read-only file system and I/O errors after reboot. No duplicate charges.",
+      "storage",
+      "mount",
+      "kernel",
+      "free blocks"
+    ],
+    [
+      "Container",
+      "Incident summary. One region reports CrashLoopBackOff alongside bad gateway errors. No OOMKilled events.",
+      "crash",
+      "termination",
+      "previous",
+      "probe"
+    ],
+    [
+      "Memory",
+      "Incident report. OOMKilled with repeated container restarts and HTTP 503. CPU 15%.",
+      "memory",
+      "limits",
+      "OOM events",
+      "upstream"
+    ],
+    [
+      "Slow API",
+      "Full RCA requested. Request timeouts and slow responses with no deadlocks or recent rollout.",
+      "latency",
+      "queue",
+      "database",
+      "network"
+    ],
+    [
+      "Access",
+      "Production incident report. HTTP 401, 503 errors, authentication failures and latency rose from 75 ms to 2 s.",
+      "auth",
+      "identity",
+      "expiry",
+      "audit"
+    ]
+  ]
+}

@@ -1,7 +1,20 @@
-from .auth_service import AuthService
-from .chat_service import ChatService
-from .incident_service import IncidentService
-from .neo4j_service import Neo4jService
-from .settings_service import SettingsService
+"""Resolve public exports lazily so graph jobs do not import the AI stack."""
 
-__all__ = ["AuthService", "ChatService", "IncidentService", "Neo4jService", "SettingsService"]
+from importlib import import_module
+
+_exports = {
+    "AuthService": ".auth_service",
+    "ChatService": ".chat_service",
+    "IncidentService": ".incident_service",
+    "Neo4jService": ".neo4j_service",
+    "SettingsService": ".settings_service",
+}
+__all__ = list(_exports)
+
+
+def __getattr__(name: str):
+    if name not in _exports:
+        raise AttributeError(name)
+    value = getattr(import_module(_exports[name], __name__), name)
+    globals()[name] = value
+    return value

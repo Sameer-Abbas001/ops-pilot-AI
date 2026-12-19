@@ -59,7 +59,7 @@ export default function NavBar({ variant = "inner" }: { variant?: NavVariant }) 
         </nav>
         <div className="site-nav-actions">
           {home && (
-            <Link href="/chat" className="site-launch" onClick={() => setOpen(false)}>
+            <Link href="/chat" className={runtime?.chat_auth_required && !runtime.chat_account ? "site-launch site-launch--guest" : "site-launch"} onClick={() => setOpen(false)}>
               LAUNCH <ArrowUpRight size={15} />
             </Link>
           )}

@@ -101,13 +101,15 @@
   .site-nav-actions, .nav-profile { gap: 4px; }
   .nav-profile-button > span, .nav-profile-chevron { display: none; }
   .nav-icon-button, .nav-profile-button, .site-menu-button { min-height: 34px; width: 34px; padding-inline: 0; }
+  .site-launch--guest { display: none; }
+  .nav-sign-in { width: auto; padding-inline: 10px; color: var(--plasma); }
   .site-launch { min-height: 34px; padding-inline: 7px; gap: 2px; }
 }
 
 @media (max-width: 360px) {
   .site-nav { width: calc(100% - 20px); }
   .site-nav-actions, .nav-profile { gap: 3px; }
-  .site-launch svg { display: none; }
+  .site-launch svg, .nav-sign-in svg { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
