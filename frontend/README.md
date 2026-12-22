@@ -68,7 +68,7 @@ The UI is designed for on-call engineers who need fast, explainable answers duri
 
 ```bash
 npm install
-cp .env.example .env.local
+# For local Gemma chat, follow the root README instead.
 # Set: NEXT_PUBLIC_API_URL=http://localhost:8000
 npm run dev
 # Open http://localhost:3000

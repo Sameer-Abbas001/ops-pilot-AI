@@ -20,6 +20,7 @@ from app.core.incident_advice import (
     wants_mitigation,
 )
 from app.core.llm import get_llm
+from app.core.ops_library import library_answer
 from app.core.ops_guidance import (
     compose_incident, guidance as diagnostic_guidance, interpretation, prepare_incident, redact, review_synthesis, safety,
 )
@@ -318,7 +319,9 @@ def _ground_rollback(reply: str, query: str) -> str:
 def get_grounded_quick_reply(query: str) -> str | None:
     if settings.LLM_MODEL_ONLY and not settings.shared_ollama:
         return None
-    if settings.SHARED_QWEN:
+    if settings.shared_ollama:
+        if hit := library_answer(query):
+            return hit
         if prepare_incident(query):
             return None  # Structured incidents require inference, including numbered uploads.
         warning = safety(query) or interpretation(query)
@@ -492,38 +495,36 @@ async def get_quick_document_reply(query: str, context: str, history: list[dict[
     return await get_quick_reply(query or "Summarize the uploaded document.", history, document_context=context)
 
 
-async def _qwen_response(model, messages, analysis, timeout, max_tokens, attempt):
-    """Use a single shared slot and leave time for one shorter final-answer attempt."""
-    think = analysis and attempt == 0
-    limit = 768 if think else (352 if analysis or attempt else settings.LLM_QUICK_MAX_TOKENS)
-    runner = model.bind(
-        reasoning_effort="medium" if think else "none",
-        temperature=0.6 if think else 0.3,
-        max_tokens=max_tokens or limit,
-    )
-    try:
-        async with asyncio.timeout(timeout * 0.65 if think else None):
-            response = await runner.ainvoke(messages)
-    except TimeoutError:
-        if think:
-            return None
-        raise
-    text = response.content
-    if (response.response_metadata.get("finish_reason") == "length" or not isinstance(text, str)
-            or not text.strip() or re.search(r"</?think>", text, re.I)
-            or re.match(r"^(?:okay,?\s+)?i(?:'m| am) ready\b", text.strip(), re.I)):
-        if attempt:
-            raise ValueError("Qwen could not finish the answer.")
-        messages[0] = ("system", messages[0][1] + " Give a shorter final answer without an introduction.")
-        return None
-    return response
-
-
 async def _incident_analysis(evidence, analysis: bool):
     """One model call per incident with a bounded retry for unusable output."""
     model = get_llm(model_name=None if analysis else settings.LLM_QUICK_MODEL or None,
                     streaming=False, max_retries=0)
     timeout = settings.LLM_ANALYSIS_TIMEOUT_SECONDS if analysis else settings.LLM_QUICK_TIMEOUT_SECONDS
+    small = settings.LLM_MODEL == "gemma3:270m"
+    if small:
+        evidence = {**evidence, "fields": ["check"], "system": (
+            "Return one read-only check as JSON. Begin with Compare. Contrast the affected "
+            "and healthy groups using a named metric. No new facts or numbers. Under 30 words."
+        )}
+    if small and len(evidence["hits"]) == 1 and not evidence["outline"]:
+        # Select from read-only follow-ups for the observed domain. Never trust
+        # a free-form action or a model-supplied array index without validation.
+        choices = evidence["hits"][0][0]["followUp"]
+        selector = {"type": "object", "properties": {"choice": {"type": "integer", "enum": [0, 1]}},
+                    "required": ["choice"], "additionalProperties": False}
+        try:
+            async with asyncio.timeout(timeout):
+                reply = await model.bind(
+                    response_format={"type": "json_schema", "json_schema": {"name": "priority", "schema": selector}},
+                    max_tokens=24, temperature=0,
+                ).ainvoke([("system", "Choose the best read-only comparison. Return JSON with zero-based choice. "
+                            + json.dumps(choices)), ("user", evidence["model_input"])])
+                value = json.loads(reply.content)
+                if isinstance(value, dict) and type(value.get("choice")) is int and value["choice"] in (0, 1):
+                    return compose_incident(evidence, {"check": choices[value["choice"]]})
+        except (APIError, TimeoutError, ValueError, TypeError):
+            pass
+        return compose_incident(evidence, {})
     fields = evidence["fields"]
     schema = {"type": "object", "properties": {k: {"type": "string"} for k in fields},
               "required": fields, "additionalProperties": False}
@@ -535,8 +536,7 @@ async def _incident_analysis(evidence, analysis: bool):
                     system += " Use short uncertain explanations and omit numerical claims."
                 response = await model.bind(
                     response_format={"type": "json_schema", "json_schema": {"name": "incident", "schema": schema}},
-                    reasoning_effort="none",
-                    max_tokens=520 if analysis else 390, temperature=0.1,
+                    max_tokens=96 if small else 520 if analysis else 390, temperature=0.1,
                 ).ainvoke([("system", system), ("user", evidence["model_input"])])
                 if (response.response_metadata or {}).get("finish_reason") == "length":
                     continue
@@ -558,8 +558,10 @@ async def get_quick_reply(
     analysis: bool = False,
     retry_truncated: bool = False,
 ) -> str:
-    if settings.SHARED_QWEN:
+    if settings.shared_ollama:
         query = redact(query)
+        if not document_context and (hit := library_answer(query, analysis)):
+            return hit
         if not document_context and (evidence := prepare_incident(query)):
             return await _incident_analysis(evidence, analysis)
     if not document_context:
@@ -654,7 +656,7 @@ async def get_quick_reply(
     bullets = requested_bullets(query) if not calculations and not document_context else None
     if bullets:
         prompt += f" Return only {bullets} one-line Markdown bullets. Include examples in the bullets."
-    if settings.SHARED_QWEN:
+    if settings.shared_ollama:
         hints = diagnostic_guidance(query)
         if hints:
             prompt += " Diagnostic principles, not observations. " + hints
@@ -662,8 +664,6 @@ async def get_quick_reply(
             " Give specific read-only checks first. Never ask for secrets."
             " Unknown prerequisites block changes. Keep reasoning concise and finish with a direct answer."
         )
-    elif settings.shared_ollama:
-        prompt += " No commands. State what is unknown. Use only supplied measurements."
     elif not identity and (settings.LLM_MODEL_ONLY or document_context or calculations):
         prompt += " " + ANSWER_GUIDANCE
     messages = [("system", prompt)]
@@ -699,6 +699,8 @@ async def get_quick_reply(
     )
     output_limit = max(160, settings.LLM_QUICK_MAX_TOKENS) if analysis else settings.LLM_QUICK_MAX_TOKENS
     options: dict[str, object] = {"max_tokens": max_tokens or output_limit}
+    if settings.shared_ollama and model_name != "gemma3:270m":
+        options["max_tokens"] = max_tokens or (768 if analysis else max(240, output_limit))
     if supports_thinking and analysis:
         options["max_tokens"] = max_tokens or 448
     if settings.LLM_PROVIDER == "llama.cpp":
@@ -707,21 +709,23 @@ async def get_quick_reply(
     timeout = settings.LLM_QUICK_TIMEOUT_SECONDS
     if analysis:
         timeout = settings.LLM_ANALYSIS_TIMEOUT_SECONDS
-        if settings.SHARED_QWEN:
+        if settings.shared_ollama:
             timeout = min(timeout, 170)
-        elif settings.shared_ollama:
-            timeout = min(timeout, 45)
         elif not supports_thinking:
             timeout = min(timeout, 18)
     async with asyncio.timeout(timeout):
         for attempt in range(2):
-            if settings.SHARED_QWEN:
-                response = await _qwen_response(model, messages, analysis, timeout, max_tokens, attempt)
-                if response is None:
-                    continue
-            else:
-                response = await model.bind(**options).ainvoke(messages)
+            response = await model.bind(**options).ainvoke(messages)
             metadata = getattr(response, "response_metadata", {}) or {}
+            if settings.shared_ollama and (
+                metadata.get("finish_reason") == "length" or not isinstance(response.content, str)
+                or not response.content.strip() or re.search(r"</?think>", response.content, re.I)
+                or re.match(r"^(?:okay,?\s+)?i(?:'m| am) ready\b", response.content.strip(), re.I)
+            ):
+                if attempt:
+                    raise ValueError("Gemma could not finish the answer.")
+                messages[0] = ("system", prompt + " Give a shorter complete answer without an introduction.")
+                continue
             truncated = require_complete and metadata.get("finish_reason") == "length"
             if truncated:
                 if attempt or not (retry_truncated and compact_reply):
@@ -730,7 +734,7 @@ async def get_quick_reply(
             else:
                 if not isinstance(response.content, str) or not response.content.strip():
                     raise ValueError("The model returned no quick reply.")
-                if settings.SHARED_QWEN:
+                if settings.shared_ollama:
                     warning = safety(query, response.content)
                     if warning:
                         return warning

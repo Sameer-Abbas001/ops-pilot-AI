@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = ""
     LLM_API_KEY: SecretStr = SecretStr("")
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
-    LLM_MODEL: str = "qwen2.5:7b"
+    LLM_MODEL: str = "gemma3:270m"
     LLM_TEMPERATURE: float = 0.0
     LLM_STREAMING: bool = True
     LLM_MAX_RETRIES: int = 3
@@ -23,15 +23,14 @@ class Settings(BaseSettings):
     LLM_QUICK_MODEL: str = ""
     LLM_QUICK_MAX_TOKENS: int = Field(default=96, gt=0, le=256)
     LLM_QUICK_TEMPERATURE: float = Field(default=0.0, ge=0, le=2)
-    LLM_QUICK_TIMEOUT_SECONDS: float = Field(default=8.0, gt=0)
+    LLM_QUICK_TIMEOUT_SECONDS: float = Field(default=20.0, gt=0)
     LLM_FAST_CHAT: bool = False
     LLM_MODEL_ONLY: bool = False
     SHARED_GEMMA: bool = False
-    SHARED_QWEN: bool = False
 
     @property
     def shared_ollama(self) -> bool:
-        return self.SHARED_GEMMA or self.SHARED_QWEN
+        return self.SHARED_GEMMA or (self.LLM_PROVIDER == "ollama" and self.LLM_MODEL.startswith("gemma3:"))
 
     # OAuth clients
     GOOGLE_OAUTH_CLIENT_ID: str = ""
@@ -100,17 +99,14 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
-        if self.SHARED_QWEN and (
-            self.LLM_PROVIDER != "ollama" or self.LLM_MODEL != "qwen3:1.7b"
-            or self.LLM_QUICK_MODEL not in ("", self.LLM_MODEL)
-            or self.llm_chat_url != "http://ollama:11434/v1"
-        ):
-            raise ValueError("Shared Qwen requires private Ollama and qwen3:1.7b for both modes.")
         if self.SHARED_GEMMA and (
-            self.LLM_PROVIDER != "ollama" or self.LLM_MODEL != "gemma3:270m"
+            self.LLM_PROVIDER != "ollama" or self.LLM_MODEL not in (
+                "gemma3:270m", "gemma3:1b", "gemma3:4b", "gemma3:12b", "gemma3:27b"
+            )
             or self.LLM_QUICK_MODEL not in ("", self.LLM_MODEL)
+            or self.llm_chat_url not in ("http://ollama:11434/v1", "http://127.0.0.1:11434/v1")
         ):
-            raise ValueError("Shared Gemma requires Ollama gemma3:270m for both response modes.")
+            raise ValueError("Shared Gemma requires local Ollama and one Gemma 3 model for both modes.")
         if self.APP_ENV == "production":
             if not self.STATELESS_CHAT and (
                 len(self.SECRET_KEY) < 32 or self.SECRET_KEY.lower().startswith("change-me")

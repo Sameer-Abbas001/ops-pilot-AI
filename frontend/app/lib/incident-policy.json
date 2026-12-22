@@ -21,6 +21,61 @@
   },
   "rules": [
     {
+      "id": "read-freshness",
+      "all": [
+        "replica|read replica|standby",
+        "report\\w*|export\\w*|batch",
+        "missing|omitted|incomplete|stale"
+      ],
+      "exclude": [
+        "no missing|nothing missing"
+      ],
+      "why": "The reader may have started before the replica replayed the latest required commits. Later inclusion is consistent with catch-up but does not establish the cause.",
+      "alternative": "The job could also use an earlier snapshot, the wrong time boundary or a watermark that excludes late arrivals even on a current replica.",
+      "check": "Compare missing IDs and primary commit positions with replica replay at the original snapshot. If replay was current, compare snapshot start, cutoff field, timezone, filters and watermark using the same inputs.",
+      "mitigate": "Hold distribution pending owner review. Reconcile IDs, totals and versions with a consistent authoritative snapshot before releasing a correction.",
+      "rollback": "If a correction differs unexpectedly, stop distribution and retain the original and replacement for audit.",
+      "recover": "Verify complete coverage at the intended cutoff, reconcile duplicates and confirm which recipients received each version.",
+      "prevent": "Gate report runs on a verified replication watermark and test late arrivals."
+    },
+    {
+      "id": "residual-routing",
+      "all": [
+        "routing|route change|traffic policy",
+        "region\\w*|zone\\w*",
+        "endpoint\\w*|clients?|mobile",
+        "errors?|failures?|timeouts?"
+      ],
+      "exclude": [
+        "no routing change"
+      ],
+      "why": "A routing change could have sent the affected client group to an unhealthy endpoint. A decrease after reversal supports a contribution, not a complete explanation.",
+      "alternative": "Stale resolver caches, retained connections or delayed policy propagation may keep some clients on an old path. Also check endpoint health independently of routing.",
+      "check": "Match failing request IDs to actual endpoints and policy versions. Compare the same client type across regions and other client types within the affected region, at similar load. Split new versus reused connections.",
+      "mitigate": "If an unhealthy route is verified and spare capacity exists, seek approval to drain it in stages while preserving healthy routes.",
+      "rollback": "Return to the last verified route weights if the healthy controls deteriorate.",
+      "recover": "Verify endpoint convergence and baseline errors, latency and completed transactions for each affected cohort across a full refresh interval at comparable traffic.",
+      "prevent": "Canary routing by region and client type, and monitor endpoint adoption."
+    },
+    {
+      "id": "pending-work",
+      "all": [
+        "oldest|pending|backlog",
+        "resumed|recovered|new (?:jobs|files|messages)",
+        "processing|processed|files|workers"
+      ],
+      "exclude": [
+        "no backlog|nothing pending"
+      ],
+      "why": "New completions do not establish recovery of older pending work. A dashboard restricted to recent arrivals can hide a stranded backlog.",
+      "alternative": "The oldest item may be blocked, repeatedly retried or already completed without its status being updated.",
+      "check": "Trace the oldest pending IDs through intake, assignment, retry and dead-letter queues to durable outputs. Reconcile the entire affected window separately from new arrivals.",
+      "mitigate": "Preserve pending work. After verifying idempotency and capacity, seek approval for a small rate-limited recovery batch of confirmed missing items. Isolate repeated failures.",
+      "rollback": "Pause recovery if duplicate outcomes, retry volume or impact on fresh work increases. Retain remaining IDs.",
+      "recover": "Keep the incident open until every affected ID is accounted for, oldest age and backlog return to baseline, and new work stays healthy without duplicates.",
+      "prevent": "Measure age and completion by submission cohort, including work predating recovery."
+    },
+    {
       "id": "rotation",
       "all": [
         "jwt|jwks|verification key|signing key|token verification",

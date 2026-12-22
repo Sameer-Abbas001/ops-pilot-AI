@@ -9,7 +9,8 @@ const port = Number(process.env.OPS_TEST_PORT ?? 3101);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid local port");
 const url = "http://127.0.0.1:" + port + "/api/demo/chat";
 const app = await (await fetch(url, { redirect: "error" })).json();
-if (app.llm_model !== "qwen3:1.7b" || app.fast_chat) throw Error("Expected local Qwen3 1.7B Lite");
+const supported = app.llm_model?.startsWith("gemma3:") || app.llm_model === "liquidai-dev/lfm2.5-350m:q4_k_m";
+if (!supported || app.fast_chat) throw Error("Expected local Gemma 3 or LFM2.5 350M Lite");
 const file = "ops-" + name + "-" + Date.now() + ".jsonl";
 writeFileSync(file, "", { flag: "wx" });
 console.log(file);
@@ -31,7 +32,7 @@ for (const mode of ["quick","analysis"]) {
         evidence: !!d && d.observations.every(s=>query.includes(s) && !query.toLowerCase().includes("no "+s.toLowerCase())),
         priority: !!d && (d.primary_hypothesis.startsWith(lead.hypothesis) ||
           new RegExp(lead.pattern, "i").test(d.primary_hypothesis.split(" Reported evidence")[0])),
-        inference: source === "qwen+evidence" && trace?.attempts > 0 && trace.fields.length > 0,
+        inference: ["gemma+evidence", "gemma-ranking", "lfm+evidence", "lfm-ranking"].includes(source) && trace?.attempts > 0 && trace.fields.length > 0,
         diagnostics: !!d && rest.every(s=>new RegExp(s,"i").test(d.diagnostic_checks.join(" "))),
         coverage: !!d && ["immediate_mitigation","rollback_strategy","recovery_strategy","human_approval_required","business_impact","unknowns"].every(k=>d[k]?.length) && !d.diagnostic_commands.length,
       };

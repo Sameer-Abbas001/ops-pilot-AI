@@ -2,6 +2,25 @@
 const decimal = (value: number) => Number(value.toFixed(6));
 const count = (s: string) => Number(({ one: 1, two: 2, three: 3, four: 4, five: 5 } as Record<string, number>)[s] ?? s);
 
+// Only compare rates with a known time basis and a single worker population.
+function queueRate(q: string) {
+  if (!/\b(?:queue|backlog)\b/.test(q) || /\b(?:retries|batches|paused|idle|unavailable|down|offline|up to|not|capacity changes)\b/.test(q)) return;
+  const pool = q.match(/\b(\d+) (?:active )?(?:workers|consumers|processors)\b/);
+  const work = q.match(/\b(?:each|per worker) (?:can )?(?:finish|complete|process|handle|consume)(?:es|s)? (\d+(?:\.\d+)?) (jobs?|messages?|tasks?|requests?)\s*(?:per |\/)(seconds?|minutes?|hours?|sec|min|s)\b/);
+  const input = q.match(/\b(?:arriv(?:es?|ing)|arrival rate|input rate|incoming(?: rate)?|inflow)(?: is| at| of|:| =)* (\d+(?:\.\d+)?) (jobs?|messages?|tasks?|requests?)\s*(?:per |\/)(seconds?|minutes?|hours?|sec|min|s)\b/);
+  if (!pool || !work || !input || work[2].replace(/s$/, "") !== input[2].replace(/s$/, "")) return;
+  if ((q.match(/\d+(?:\.\d+)?/g) ?? []).length !== 3) return;
+  const seconds = (unit: string) => unit.startsWith("h") ? 3600 : unit.startsWith("m") ? 60 : 1;
+  const capacity = +pool[1] * +work[1] / seconds(work[3]);
+  const incoming = +input[1] / seconds(input[3]);
+  const delta = decimal(incoming - capacity);
+  const unit = input[2].replace(/s$/, "") + "s per second";
+  const trend = delta > 0 ? "The backlog grows by " + delta + " " + unit :
+    delta < 0 ? "An existing backlog drains by " + -delta + " " + unit + " until empty" :
+    "The backlog stays level on average, with no spare capacity";
+  return trend + ". At steady rates, " + pool[1] + " workers together process " + decimal(capacity) + " " + unit + " against " + decimal(incoming) + " arriving per second.";
+}
+
 function availability(q: string) {
   const total = q.match(/\b(\d+) (?:replicas|pods|instances)\b/);
   const min = q.match(/\b(?:keep|maintain|minimum of|at least|need|require)\s+(?:at least )?(\d+) (?:replicas? |pods? |instances? )?(?:ready|available|healthy|online)\b/);
@@ -166,7 +185,7 @@ export function calculatedAnswer(query: string) {
   if (query.length > 700 || /(?:\d+\.\d{7,}|\.\d+\s*%\s*to\s*\.)|(?:^|\s)\.\d+|[<>≈~]\s*\d|\b(?:roughly|approximately|at most|except|ignoring|varying|fluctua\w*|confidence interval|median|percentiles?|double[ds]?|halved|hypothetical|bullets?|explain why|compare with)\b/i.test(query) || /\b(?:json|yaml|commands?|hypotheses|checks?|mitigations?|rollback|root cause|diagnose|write a|no math|without (?:doing )?math)\b|(?:^|\s)[+-]\d|\d[eE][+-]?\d|\d{13}/i.test(query)) return;
   if (/\d,\d/.test(query.replace(/(?<=\d),(?=\d{3}\b)/g, ""))) return;
   const q = query.toLowerCase().replace(/(?<=\d),(?=\d{3}\b)/g, "").replace(/\s+/g, " ");
-  const answers = [availability, attempts, uptime, freeSpace, chronology, proportions].map(fn => fn(q)).filter(Boolean);
+  const answers = [queueRate, availability, attempts, uptime, freeSpace, chronology, proportions].map(fn => fn(q)).filter(Boolean);
   if (answers.length === 1 && !/Infinity|NaN/.test(answers[0]!)) return answers[0];
 }
 

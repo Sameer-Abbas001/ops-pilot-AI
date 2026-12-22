@@ -26,7 +26,6 @@ def get_crew_llm() -> OpenAICompletion:
         timeout=settings.LLM_TIMEOUT_SECONDS,
         max_tokens=settings.LLM_MAX_TOKENS,
         max_retries=settings.LLM_MAX_RETRIES,
-        **({"reasoning_effort": "none"} if settings.SHARED_QWEN else {}),
     )
 
 

@@ -365,8 +365,11 @@ function serviceRolloutPlan(question: string): Plan | null {
 
 export function incidentPlaybookAnswer(question: string, mode: "quick" | "analysis") {
   const request = incidentRequest(question);
-  if (!request.checks || /\b(?:commands? only|(?:give|provide|include|list|show)\s+(?:(?:the|specific|exact|shell|kubectl)\s+)*commands?|code only|translate|answer in (?!plain (?:language|english)))\b/i.test(question)) return null;
-  const matchesComparison = request.causes === 2 && request.checks === 2 && /\bread[- ]only\b/i.test(question);
+  const open = !request.checks && !request.checksPerCause && !request.causes &&
+    /\b(?:investigat\w*|diagnos\w*|troubleshoot\w*|isolat\w*|what (?:would|should|do|can|to)|how (?:would|can|do|should)|why|hypotheses)\b/i.test(question) &&
+    !/\b(?:json|yaml|exactly|sentences?|words?|only|mitigat\w*|fix|roll(?:ing)?[ -]?back|revert\w*|prevent\w*|calculate)\b/i.test(question);
+  if ((!request.checks && !open) || /\b(?:commands? only|(?:give|provide|include|list|show)\s+(?:(?:the|specific|exact|shell|kubectl)\s+)*commands?|code only|translate|answer in (?!plain (?:language|english)))\b/i.test(question)) return null;
+  const matchesComparison = open || request.causes === 2 && request.checks === 2 && /\bread[- ]only\b/i.test(question);
   const availablePlaybooks = matchesComparison ? [...playbooks, ...comparisonPlaybooks] : playbooks;
   const candidates = [
     ...availablePlaybooks.filter(({ signals }) => signals.every(signal => signal.test(question))).map(({ plan }) => plan),
@@ -375,7 +378,7 @@ export function incidentPlaybookAnswer(question: string, mode: "quick" | "analys
   if (candidates.length > 1) return null;
   const plan = candidates[0] ?? serviceRolloutPlan(question);
   if (!plan) return null;
-  if (request.checks > plan.checks.length
+  if ((request.checks ?? 0) > plan.checks.length
     || (request.causes && request.causes !== (plan.causes?.length ?? (plan.hypothesis ? 1 : 0)))
     || (request.hypothesis && !plan.hypothesis && !plan.causes)
     || (request.evidence && !plan.evidence)
@@ -386,12 +389,12 @@ export function incidentPlaybookAnswer(question: string, mode: "quick" | "analys
   if (plan.causes) {
     sections.push("**Plausible causes**\n\n" + plan.causes.map((cause, index) => (index + 1) + ". " + cause).join("\n"));
   } else if (plan.hypothesis && !/\b(?:checks? only|only (?:give |provide )?read[- ]only checks?)\b/i.test(question)
-    && (request.hypothesis || request.causes)) {
+    && (open || request.hypothesis || request.causes)) {
     sections.push("**Hypothesis** " + plan.hypothesis + (mode === "analysis" && plan.reasoning ? " " + plan.reasoning : ""));
   }
 
   sections.push("**Read-only checks**\n\n" + plan.checks.slice(0, request.checks).map((check, index) => (index + 1) + ". " + check).join("\n"));
-  if (request.evidence && plan.evidence) sections.push("**Evidence needed** " + plan.evidence);
+  if ((open || request.evidence) && plan.evidence) sections.push("**Evidence needed** " + plan.evidence);
   if (request.mitigation && plan.mitigation) sections.push("**Conditional mitigation** " + plan.mitigation);
   if (request.rollback && plan.rollback) sections.push("**Rollback condition** " + plan.rollback);
   return sections.join("\n\n");

@@ -44,7 +44,7 @@ Example `.env` for a host-run backend with Ollama. See [model configuration](#mo
 
 ```
 OLLAMA_BASE_URL=http://127.0.0.1:11434
-LLM_MODEL=qwen2.5:7b
+LLM_MODEL=gemma3:270m
 SECRET_KEY=<output of: openssl rand -hex 32>
 ```
 
@@ -60,7 +60,7 @@ If you selected Ollama, start its container and load the model.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait ollama
-docker compose exec ollama ollama pull qwen2.5:7b
+docker compose exec ollama ollama pull gemma3:270m
 ```
 
 ### 4. Run database migrations
@@ -106,7 +106,7 @@ uv run pytest tests/ -v
 | ----------------------------- | -------- | -------------------- | ---------------------------------------------- |
 | `SECRET_KEY`                  | Yes      | —                    | JWT signing secret (`openssl rand -hex 32`)    |
 | `OLLAMA_BASE_URL`             | No       | `http://127.0.0.1:11434` | Ollama server URL                              |
-| `LLM_MODEL`                   | No       | `qwen2.5:7b`         | Installed Ollama model                         |
+| `LLM_MODEL`                   | No       | `gemma3:270m`         | Installed Ollama model                         |
 | `POSTGRES_URL`                | No       | Docker postgres DSN  | PostgreSQL async connection string             |
 | `NEO4J_URI`                   | No       | `bolt://neo4j:7687`  | Neo4j bolt connection URI                      |
 | `NEO4J_USERNAME`              | No       | `neo4j`              | Neo4j username                                 |

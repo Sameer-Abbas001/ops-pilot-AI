@@ -229,6 +229,7 @@
   "domains": [
     {
       "id": "financial",
+      "followUp": ["Trace one purchase from the first authorization to final capture using redacted operation IDs. Check whether retries reused the same idempotency record.", "Compare settlement timestamps with customer-visible notifications. Repeated notices can refer to a single settled transaction."],
       "pattern": "duplicate (?:payments?|charges?|transactions?|debits?|refunds?)|(?:charged|debited|billed|paid) twice|double[- ](?:charg\\w+|debit\\w+|payments?)|duplicate order\\w*",
       "rank": 10,
       "area": "Payment processing",
@@ -244,6 +245,7 @@
     },
     {
       "id": "balance",
+      "followUp": ["Compare the event sequence for an affected account with the ledger projection watermark at the reported time.", "Recalculate one affected balance at the same cutoff using approved read-only ledger reports and distinguish pending from posted amounts."],
       "pattern": "(?:wrong|inconsistent|stale|incorrect|outdated|missing|mismatched|unexpected|conflicting) (?:account |bank |customer )?balances?|balance (?:mismatch\\w*|discrepanc\\w*|inconsistenc\\w*)",
       "rank": 10,
       "area": "Balance reads",
@@ -259,6 +261,7 @@
     },
     {
       "id": "memory",
+      "followUp": ["Compare memory per completed request before and after the onset at matched concurrency. Persistent growth after traffic falls merits a retention review.", "Compare termination timestamps against container limits and node eviction records to localize the pressure."],
       "pattern": "oomkilled|oom kills?|out of memory|memory pressure|(?:memory|ram)(?: (?:usage|utilization))?[\\s:=]*(?:at |is |of )?(?:9\\d(?:\\.\\d+)?|100(?:\\.0+)?)\\s*%|(?:9\\d|100)(?:\\.\\d+)?\\s*% (?:memory|ram)(?! (?:free|available|headroom))",
       "rank": 8,
       "area": "Memory and runtime",
@@ -274,6 +277,7 @@
     },
     {
       "id": "crash",
+      "followUp": ["Compare the first failed initialization step on the affected revision with a recent successful cold start.", "Match each termination to its exit code, probe events and shutdown signal before attributing it to the application."],
       "pattern": "crashloopbackoff|crash.loop\\w*|(?:pods?|containers?) (?:keep |are |repeatedly )?(?:restarting|crash\\w*)",
       "rank": 7.5,
       "area": "Container startup",
@@ -289,6 +293,7 @@
     },
     {
       "id": "scheduling",
+      "followUp": ["Compare the largest requested resource with available capacity on nodes that satisfy all placement constraints.", "Compare rejected node reasons by zone and check whether storage topology or required affinity excludes otherwise eligible nodes."],
       "pattern": "failedscheduling|unschedulable|pending pods?|pods? (?:are |remain |stuck (?:in )?|in )?pending",
       "rank": 7,
       "area": "Pod placement",
@@ -304,6 +309,7 @@
     },
     {
       "id": "locks",
+      "followUp": ["Trace the oldest blocker to the transaction and the first statement that acquired its lock.", "Compare lock acquisition order for the same keys across the competing transactions."],
       "pattern": "deadlocks?|lock (?:waits?|timeouts?|contention)|blocked (?:queries|transactions?)|long.running transactions?",
       "rank": 8,
       "area": "Database transactions",
@@ -319,6 +325,7 @@
     },
     {
       "id": "replication",
+      "followUp": ["Compare commit times with the replica replay watermark when the stale read occurred. Verify the client actually used that replica.", "Compare transport and apply delays separately. If received changes are current but replay is behind, investigate apply throughput."],
       "pattern": "(?:replication|replica|replay) lag(?:[\\s:=]*(?:of |is |at )?\\d+(?:\\.\\d+)?\\s*(?:ms|seconds?|secs?|s|min(?:utes?)?))?|replica (?:is )?behind|stale reads?",
       "rank": 8,
       "area": "Replica reads",
@@ -334,6 +341,7 @@
     },
     {
       "id": "redis",
+      "followUp": ["Compare request time spent acquiring a Redis connection with time spent executing the command.", "Compare key expiration and eviction counters against actual misses for the affected key family."],
       "pattern": "redis (?:connection |command |read |write )?(?:timeouts?|timed out|latency|errors?|unavailable)|timeouts? (?:from|in|to) redis",
       "rank": 6,
       "area": "Redis access",
@@ -349,6 +357,7 @@
     },
     {
       "id": "compute",
+      "followUp": ["Check whether the busiest thread is saturated despite moderate aggregate CPU usage.", "Compare throttled CPU time with runnable tasks and host steal time at the same workload."],
       "pattern": "cpu(?: (?:usage|utilization))?[\\s:=]*(?:at |is |of )?(?:9\\d(?:\\.\\d+)?|100(?:\\.0+)?)\\s*%|(?:9\\d|100)(?:\\.\\d+)?\\s*% cpu|cpu (?:saturation|throttling)",
       "rank": 6,
       "area": "Compute capacity",
@@ -364,6 +373,7 @@
     },
     {
       "id": "http",
+      "followUp": ["Compare the upstream status and the client-facing status for one failed request ID to locate the responding layer.", "Compare error rates by route and revision at matched traffic. Check whether one backend accounts for most failures."],
       "pattern": "(?:http(?: status)?\\s*)?50[0234]s?(?: errors?)?|5xx(?: errors?)?|bad gateway|service unavailable|gateway timeouts?",
       "rank": 5,
       "area": "Request path",
@@ -379,6 +389,7 @@
     },
     {
       "id": "latency",
+      "followUp": ["Compare a slow trace with a successful control on the same route. Identify the first span that exceeds its normal duration.", "Compare queue time at admission with downstream execution time. A normal handler duration can hide long waits before dispatch."],
       "pattern": "(?:latency|response times?)(?: (?:rose|increased|jumped|went|grew|spiked))?(?: from)?[\\s:=]*\\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|s)(?: to \\d+(?:\\.\\d+)?\\s*(?:milliseconds?|ms|seconds?|s))?|high latency|slow responses?|request timeouts?",
       "rank": 4,
       "area": "Request timings",
@@ -394,6 +405,7 @@
     },
     {
       "id": "storage",
+      "followUp": ["Compare the mount visible to the failing process with the host mount. Inspect kernel messages for a transition to read-only mode.", "Check storage latency and device errors at the first failed write before attributing the fault to application code."],
       "pattern": "enospc|no space left on device|disk (?:full|pressure)|inode exhaustion|read.only file system|i\\/o errors?",
       "rank": 8,
       "area": "Persistent storage",
@@ -409,6 +421,7 @@
     },
     {
       "id": "dns",
+      "followUp": ["Compare the result for the same fully qualified name from affected and healthy networks using their configured resolvers.", "Compare resolver cache age with the authoritative answer. Verify the delegation path for the failing name."],
       "pattern": "nxdomain|servfail|dns (?:timeouts?|failures?|errors?)|temporary failure in name resolution",
       "rank": 7,
       "area": "Name resolution",
@@ -424,6 +437,7 @@
     },
     {
       "id": "tls",
+      "followUp": ["Compare certificate fingerprints for the intended hostname on each listener using the same server name indication.", "Check whether affected and healthy clients have the same issuer trust chain and UTC time."],
       "pattern": "certificate (?:has )?expired|expired certificate|(?:tls|ssl) (?:handshake )?(?:failures?|failed|errors?)|certificate verify failed",
       "rank": 7,
       "area": "Secure connections",
@@ -439,6 +453,7 @@
     },
     {
       "id": "queue",
+      "followUp": ["Compare queue age and successful completion rate by partition. A single stalled partition suggests skew or a blocked consumer.", "Trace one message across enqueue, handler start and durable acknowledgment to isolate wait time from execution time."],
       "pattern": "backlog|queue (?:depth|growing|lag)|consumer lag|stuck messages?|redeliveries",
       "rank": 6,
       "area": "Asynchronous work",
@@ -454,6 +469,7 @@
     },
     {
       "id": "auth",
+      "followUp": ["Compare the authenticated identity and redacted policy decision on a failed request with a permitted request to the same resource.", "Compare access outcomes across replicas using the same approved test identity. Inspect policy and key versions without logging credential values."],
       "pattern": "(?:http )?40[13](?: errors?)?|access denied|authentication failures?|permission denied",
       "rank": 6,
       "area": "Access control",
@@ -469,6 +485,7 @@
     },
     {
       "id": "killed",
+      "followUp": ["Compare termination times with node pressure, scheduler evictions and process exit codes. A kill signal alone cannot establish the cause.", "Check who requested termination in the workload event history and whether a replacement reached readiness."],
       "rank": 7,
       "pattern": "exit(?:ed)?(?: with)? (?:status|code)[: ]+137|sigkill",
       "area": "Process termination",

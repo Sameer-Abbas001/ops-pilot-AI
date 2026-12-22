@@ -3,7 +3,6 @@ name: ops-pilot-gemma-full
 
 x-shared: &shared
   SHARED_GEMMA: "${OPS_GEMMA:-true}"
-  SHARED_QWEN: "${OPS_QWEN:-false}"
   LLM_PROVIDER: ollama
   LLM_BASE_URL: http://ollama:11434
   LLM_MODEL: ${OPS_MODEL:-gemma3:270m}

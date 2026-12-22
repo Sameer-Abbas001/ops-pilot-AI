@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     if (record.expires <= now) attempts.delete(address);
   }
   const attempt = attempts.get(email);
-  if ((attempt?.count ?? 0) >= 8 || activePasswordChecks >= 2 || (!attempt && attempts.size >= 1024)) {
+  if ((attempt?.count ?? 0) >= 8 || activePasswordChecks >= 1 || (!attempt && attempts.size >= 1024)) {
     return error("Too many attempts. Try again in a few minutes.", 429);
   }
   attempts.set(email, { count: (attempt?.count ?? 0) + 1, expires: attempt?.expires ?? now + 5 * 60_000 });

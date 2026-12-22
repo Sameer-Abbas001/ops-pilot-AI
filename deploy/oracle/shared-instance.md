@@ -9,6 +9,27 @@ Use one of the two packages. Both connect to AgentMatrix's private Ollama servic
 
 The packages are source archives. Docker downloads dependencies and builds images on the server. Build one package at a time. The two modes have separate account stores and do not migrate data from earlier deployments.
 
+### Shared machines with 1 GB of RAM
+
+Use **Lite** only for a measured trial. The app uses the existing private Ollama service and requests `gemma3:270m`. Limit the model server to one loaded model and one generation at a time if both applications can tolerate queuing. The app requests a 2,048-token context and one CPU thread for this model. Its 352 MiB container limit excludes Ollama, AgentMatrix and the OS. Sign-in uses temporary memory for password hashing.
+
+Build the web image on a separate machine matching the target architecture. The `start` action below builds locally on the host, which can exhaust a small VM. For a prebuilt image, after init and check, use the following from the source root on a build machine with Docker.
+
+```sh
+docker build --platform linux/amd64 --build-arg NEXT_PUBLIC_CHAT_ONLY=true -t ops-pilot-gemma-lite-app -f deploy/oracle/frontend.Dockerfile frontend
+docker save ops-pilot-gemma-lite-app | gzip > ops-pilot-lite-image.tar.gz
+```
+
+Transfer the archive privately to the x86-64 VM. In the initialized Lite folder run these commands instead of the build step.
+
+```sh
+sudo docker load -i ops-pilot-lite-image.tar.gz
+sudo docker compose -p ops-pilot-gemma-lite --env-file .gemma-lite.env -f compose.gemma.yml up -d --no-build --wait
+sudo sh deploy/oracle/gemma.sh lite verify
+```
+
+Before publishing, check memory, swap activity, sign-in and both applications under concurrent requests. Stop Lite with `sudo sh deploy/oracle/gemma.sh lite stop` if AgentMatrix slows down, available memory runs low or either service restarts. A 1 GB server may still be too small.
+
 ## 1. Upload one package
 
 Point a new Ops-Pilot hostname at the same public IP. Keep the existing AgentMatrix hostname unchanged. From PowerShell in the folder with the archive, replace the key path, SSH user and VM address. Use the SSH login that already works for AgentMatrix.

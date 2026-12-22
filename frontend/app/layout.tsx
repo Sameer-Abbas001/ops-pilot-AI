@@ -1,23 +1,10 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/space-grotesk";
 import Script from "next/script";
 import { RuntimeSettingsProvider } from "./components/RuntimeSettingsProvider";
 import "./globals.css";
 import "./shell.css";
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  variable: "--font-jetbrains-mono",
-  display: "swap",
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  variable: "--font-space-grotesk",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Ops-Pilot - AI Incident Response",
@@ -33,11 +20,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html
-      lang="en"
-      className={`${jetbrainsMono.variable} ${spaceGrotesk.variable}`}
-      suppressHydrationWarning
-    >
+    <html lang="en" suppressHydrationWarning>
       <body>
         <Script id="ops-pilot-theme" strategy="beforeInteractive">
           {`try { document.documentElement.dataset.theme = localStorage.getItem('ops-pilot-theme') === 'light' ? 'light' : 'dark'; localStorage.removeItem('ops_pilot_github_config'); localStorage.removeItem('ops_pilot_terraform_config'); } catch {}`}

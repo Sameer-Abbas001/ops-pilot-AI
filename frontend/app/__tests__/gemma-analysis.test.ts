@@ -2,10 +2,10 @@
 
 import { parseQuestionList } from "../lib/question-list";
 import { GET, POST } from "../api/demo/chat/route";
-import { qwenPrompt, qwenReply } from "../lib/qwen";
+import { gemmaPrompt, gemmaReply } from "../lib/gemma";
 
 const endpoint = "https://ops.example.test/api/demo/chat";
-function ask(response_mode = "quick", query = "What is a regional failover?") {
+function ask(response_mode = "quick", query = "How does regional failover work for a media stream?") {
   return POST(new Request(endpoint, {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query, response_mode }),
@@ -17,36 +17,36 @@ function completion(content: string, done_reason = "stop") {
 beforeEach(() => {
   jest.replaceProperty(process, "env", {
     ...process.env, NEXT_PUBLIC_CHAT_ONLY: "true", LLM_PROVIDER: "ollama",
-    LLM_MODEL: "qwen3:1.7b", LLM_BASE_URL: "http://ollama:11434", LLM_PRIVATE_HTTP: "true",
+    LLM_MODEL: "gemma3:4b", LLM_BASE_URL: "http://ollama:11434", LLM_PRIVATE_HTTP: "true",
     CHAT_AUTH_REQUIRED: "false", LLM_FAST_CHAT: "false",
   });
 });
 afterEach(() => jest.restoreAllMocks());
 
-test("reports Qwen without invoking inference", async () => {
+test("reports Gemma without invoking inference", async () => {
   const upstream = jest.spyOn(global, "fetch");
-  expect((await GET(new Request(endpoint)).json()).llm_model).toBe("qwen3:1.7b");
+  expect((await GET(new Request(endpoint)).json()).llm_model).toBe("gemma3:4b");
   expect((await (await ask("analysis", "What model do you use?")).json()).answer)
-    .toContain("qwen3:1.7b");
+    .toContain("gemma3:4b");
   expect(upstream).not.toHaveBeenCalled();
 });
 
-test.each(["quick", "analysis"])("Qwen %s uses a bounded native request", async mode => {
+test.each(["quick", "analysis"])("Gemma %s uses a bounded native request", async mode => {
   const upstream = jest.spyOn(global, "fetch").mockResolvedValue(completion("Traffic shifts to a healthy region."));
   expect(await (await ask(mode)).json()).toEqual({ answer: "Traffic shifts to a healthy region." });
   expect(JSON.parse(String(upstream.mock.calls[0][1]?.body))).toMatchObject({
-    model: "qwen3:1.7b", think: mode === "analysis", stream: false,
+    model: "gemma3:4b", stream: false,
     options: { num_predict: mode === "analysis" ? 768 : 240 },
   });
   expect(upstream).toHaveBeenCalledTimes(1);
 });
 
-test("thinking exhaustion retries once without leaking unfinished output", async () => {
+test("truncation retries once without leaking unfinished output", async () => {
   const upstream = jest.spyOn(global, "fetch")
     .mockResolvedValueOnce(completion("unfinished", "length"))
     .mockResolvedValueOnce(completion("Final answer."));
   expect(await (await ask("analysis")).json()).toEqual({ answer: "Final answer." });
-  expect(upstream.mock.calls.map(call => JSON.parse(String(call[1]?.body)).think)).toEqual([true, false]);
+  expect(upstream.mock.calls.map(call => JSON.parse(String(call[1]?.body)).think)).toEqual([undefined, undefined]);
 });
 
 test("unavailable upstream is not retried and unknown model is blocked", async () => {
@@ -58,18 +58,18 @@ test("unavailable upstream is not retried and unknown model is blocked", async (
 });
 
 test("supplies calculated values without making up rates for invalid counts", () => {
-  expect(qwenPrompt("42 failures in 2,100 requests over 7 minutes", true)).toContain("42/2100 = 2%. 42/7 = 6");
-  expect(qwenPrompt("88 of 100 requests failed", false)).toContain("88/100 = 88%");
-  expect(qwenPrompt("12 of 0 requests failed", false)).not.toContain("computed values");
-  expect(qwenPrompt("From 0% to 2%", false)).toContain("Relative change = undefined");
-  expect(qwenPrompt("From 40% to 35%", true)).toContain("-12.5%");
+  expect(gemmaPrompt("42 failures in 2,100 requests over 7 minutes", true)).toContain("42/2100 = 2%. 42/7 = 6");
+  expect(gemmaPrompt("88 of 100 requests failed", false)).toContain("88/100 = 88%");
+  expect(gemmaPrompt("12 of 0 requests failed", false)).not.toContain("computed values");
+  expect(gemmaPrompt("From 0% to 2%", false)).toContain("Relative change = undefined");
+  expect(gemmaPrompt("From 40% to 35%", true)).toContain("-12.5%");
 });
 
 test("rejects acknowledgments, exposed thinking and invalid JSON", () => {
-  expect(qwenReply("Okay, I'm ready.", "Why?")).toBe("");
-  expect(qwenReply("<think>text</think>Answer", "Why?")).toBe("");
-  expect(qwenReply("{oops", "Return JSON only")).toBe("");
-  expect(qwenReply("\x60\x60\x60json\n{}\n\x60\x60\x60", "Return JSON only")).toBe("{}");
+  expect(gemmaReply("Okay, I'm ready.", "Why?")).toBe("");
+  expect(gemmaReply("<think>text</think>Answer", "Why?")).toBe("");
+  expect(gemmaReply("{oops", "Return JSON only")).toBe("");
+  expect(gemmaReply("\x60\x60\x60json\n{}\n\x60\x60\x60", "Return JSON only")).toBe("{}");
 });
 
 test("accepts Markdown line breaks on a heading and still counts the checks", async () => {
@@ -94,7 +94,7 @@ test.each(["quick", "analysis"])("incident %s keeps the narrative and rejects in
   const query = incident + "\nAnalyze this production incident.\n1. Incident summary and severity.\n2. Confirmed facts.\n3. Safe rollback.";
   expect(parseQuestionList(query)).toEqual([{ number:"1", text:query }]);
   const result = await (await ask(mode,query)).json();
-  expect(result.source).toBe("qwen+evidence");
+  expect(result.source).toBe("gemma+evidence");
   expect(result.trace).toMatchObject({outline:false, attempts:1, fields:["check"]});
   expect(result.answer).toContain("Compare JWT failures by pod age");
   expect(result.answer).toContain("22%");
@@ -115,13 +115,13 @@ test("an outline does not establish metrics or a cause, even with a misspelled h
   expect(upstream).toHaveBeenCalledTimes(2);
 });
 
-test("new incident domains can use Qwen without a matching runbook", async () => {
+test("new incident domains can use Gemma without a matching runbook", async () => {
   jest.spyOn(global, "fetch").mockResolvedValue(completion(JSON.stringify({
     lead:"A smaller gateway payload limit could explain rejected document uploads.",
     check:"Compare effective gateway payload limits with sizes of accepted documents.",
   })));
   const result = await (await ask("analysis","Full incident analysis. The gateway rejected document uploads above 9 MB after a payload limit change. Small files work.")).json();
-  expect(result.source).toBe("qwen+evidence");
+  expect(result.source).toBe("gemma+evidence");
   expect(result.report.primary_hypothesis).toContain("smaller gateway");
   expect(result.report.observations.join(" ")).toContain("9 MB");
 });
@@ -148,4 +148,14 @@ test("a checklist alone asks the model for missing comparisons, never a speculat
   expect(JSON.parse(String(upstream.mock.calls[0][1]?.body)).format.required).toEqual(["check"]);
   expect(result.trace.fields).toEqual(["check"]);
   expect(result.answer).not.toContain("verification should succeed");
+});
+
+test.each([0, -1, 500])("small Gemma can only select an offered check (%i)", async choice => {
+  process.env.LLM_MODEL = "gemma3:270m";
+  const upstream = jest.spyOn(global, "fetch").mockResolvedValue(completion(JSON.stringify({choice})));
+  const result = await (await ask("analysis", "Production outage on Kubernetes. Pods report OOMKilled and HTTP 503 errors. Redis cache hit rate dropped from 90% to 40%. Analyze this incident and provide severity, hypotheses, checks and mitigation.")).json();
+  const body = JSON.parse(String(upstream.mock.calls[0][1]?.body));
+  expect(body.format.required).toEqual(["choice"]);
+  expect(result.source).toBe(choice === 0 ? "gemma-ranking" : "evidence-only");
+  expect(result.trace.reason).toBe(choice === 0 ? "ranked" : "invalid-choice");
 });

@@ -23,7 +23,7 @@ const negative = new RegExp(rules.negated, "i");
 const context = new RegExp("\\b(?:" + rules.context + ")(?!\\w)", "gi");
 const domains = rules.domains.map(domain => ({ ...domain, matcher: new RegExp("\\b(?:" + domain.pattern + ")(?!\\w)", "gi") }));
 
-function observations(query: string) {
+export function observations(query: string) {
   const signals = [];
   for (const domain of domains) {
     for (const match of query.matchAll(domain.matcher)) {
@@ -52,8 +52,8 @@ function render(report: Report, detailed: boolean) {
   }).join("\n\n");
 }
 
-// Build an evidence record first. The live Qwen route revises this draft after inference.
-export function incidentReport(input: string, analysis: boolean, model: Synthesis = {}) {
+// Build an evidence record first. The live Gemma route revises this draft after inference.
+export function incidentReport(input: string, analysis: boolean, model: Synthesis = {}, preferredCheck?: string) {
   const e = incidentEvidence(input);
   const { query, source, links, outline } = e;
   const full = e.full || explicit.test(query);
@@ -83,15 +83,41 @@ export function incidentReport(input: string, analysis: boolean, model: Synthesi
   const anchor = factLines.find(s=>/\b(?:deployed|changed|rotated|rollout|release)\b/i.test(s)) || factLines.find(s=>/\b(?:deployed|changed|rotated|reduced|increased|dropped|rollout|reached|after|since)\b/i.test(s)) || factLines[0];
   const basis = outline ? "Conditional assessment only. No incident metrics or timestamped events were supplied." :
     anchor ? "Reported evidence — " + anchor : "Request a timestamped example before assigning cause.";
-  const lead = (has("expiry") || has("rotation") || has("throttle") || has("limit") || has("skew") || has("runtime") || outline ? focus?.why : model.lead) || focus?.why || top[0]?.hypothesis || "Cause unresolved. Identify the first failing boundary in a single affected request.";
-  const hypotheses = unique([lead, focus?.why, model.lead, model.alternative, ...top.map(d=>d.hypothesis)]);
-  const diagnostics = unique([...links.map(l=>l.check),model.check,...hits.map(h=>h.domain.check)]);
+  const lead = (has("expiry") || has("rotation") || has("throttle") || has("limit") || has("skew") || has("runtime") || focus?.alternative || outline ? focus?.why : model.lead) || focus?.why || top[0]?.hypothesis || "Cause unresolved. Identify the first failing boundary in a single affected request.";
+  const hypotheses = unique([lead, focus?.why, ...links.map(l=>l.alternative), model.lead, model.alternative, ...top.map(d=>d.hypothesis)]);
+  const pool = /\b(?:database|postgres\w*|sql|db)\b/i.test(source) && /\bpool (?:acquisition )?timeouts?\b/i.test(source);
+  const queue = /\b(?:queue|backlog)\b/i.test(source);
+  const checks = hits.map(h => h.domain.check);
+  if (pool) checks.unshift("Compare connection acquisition waits and hold times by revision. Inspect transaction age, owners and blockers before and after rollback." +
+    (queue ? " Compare arrivals, completions and oldest queued age." : ""));
+  if (analysis && !outline && /\b(?:revision|release|rollout|deploy\w*|v\d+)\b/i.test(source)) {
+    checks.push("Compare unchanged and changed instances with the same load. A simultaneous failure on both weakens a revision-only explanation. Check shared dependencies and work that survived rollback.");
+  }
+  if (analysis && !outline && has("rotation")) {
+    checks.push("Compare authenticated requests with the public health probe. A probe that skips token verification can stay green. Measure affected users by request and identity, since the fraction of failing pods is not the fraction of users affected.");
+  }
+  const errors = source.match(/\b(?:errors?|5\d\d[s]?) (?:rate )?(?:rose|increased|jumped|went) from (\d+(?:\.\d+)?)% to (\d+(?:\.\d+)?)%[^!?]{0,200}?\b(?:reduced|lowered|cut) (?:the )?errors? to (\d+(?:\.\d+)?)%/i);
+  const ratio = errors && +errors[1] > 0 && +errors[3] > +errors[1] && +errors[2] > +errors[3] && +errors[2] <= 100
+    ? "Residual errors are " + errors[3] + "% versus " + errors[1] + "% before the change (" + Number((+errors[3]/+errors[1]).toPrecision(4)) + "× baseline). Recovery is incomplete." : null;
+  if (pool && /rollback|rolled back/i.test(source)) {
+    hypotheses.splice(1, 0, "Long-running transactions or shared contention may keep connections busy after rollback." +
+      (queue ? " Queued work may continue adding load. Verify onset before attributing either to the new version." : ""));
+  }
+  const diagnostics = unique([
+    ...links.map(l => l.check),
+    ...(critical ? [...checks, model.check] : [model.check, ...checks]),
+  ]);
   const counter = has("rotation") ? "Separate verifier drift from token expiry or issuer mismatch. Compare one accepted and one rejected request with the same token cohort." :
     has("throttle") ? "Compare a provider quota change against client retry amplification. Check which changed first." :
     has("runtime") ? "Peak demand or cache degradation may have preceded the OOM events. Compare the timelines by revision." : null;
   if (counter && !hypotheses.includes(counter)) hypotheses.splice(1,0,counter);
   const linked = links.length > 0;
   const area = scope.length ? scope.join(", ") : "the affected operation";
+  // Never displace the first safety-critical check or drop another diagnostic.
+  if (preferredCheck && diagnostics.indexOf(preferredCheck) > 0) {
+    diagnostics.splice(diagnostics.indexOf(preferredCheck), 1);
+    diagnostics.splice(critical ? 1 : 0, 0, preferredCheck);
+  }
   const check = diagnostics[0] || "Trace one failing request and one healthy control across the same boundaries.";
   const report = reportSchema.parse({
     ...rules.base,
@@ -117,7 +143,8 @@ export function incidentReport(input: string, analysis: boolean, model: Synthesi
       !links.some(l=>l.mitigate) && !top.length && "Preserve evidence and hold production changes until the affected boundary is confirmed."]),
     rollback_strategy: unique([...links.map(l=>l.rollback), ...(!linked ? top.map(d=>d.rollback) : []),
       "Record the previous state. Reverse only the approved change if errors worsen or the affected cohort expands."]),
-    recovery_strategy: unique([model.recovery, has("rotation") && "Confirm valid tokens succeed and invalid tokens remain rejected on old and new replicas. Check per-pod authentication error rates.",
+    recovery_strategy: unique([...links.map(l=>l.recover), ratio, pool && ("Verify pool waits and errors return to baseline at comparable load." +
+      (queue ? " Confirm completions exceed arrivals until the backlog drains." : "")), model.recovery, has("rotation") && "Confirm valid tokens succeed and invalid tokens remain rejected on old and new replicas. Check per-pod authentication error rates.",
       has("throttle") && "Verify throttling falls, unique completions exceed arrivals, lag drains and group membership stabilizes. Check for duplicate side effects.",
       orders && "Verify cache hit rate, pool waits, latency and HTTP errors return to baseline under comparable load. Reconcile affected orders.",
       ...top.map(d=>d.recover), !top.length && "Verify the failed operation and healthy controls at matched load."]),
@@ -130,5 +157,6 @@ export function incidentReport(input: string, analysis: boolean, model: Synthesi
       ...rules.base.unknowns]),
     final_recommendation: "Start with this read-only check. " + check + " Require approval and verify recovery independently.",
   });
-  return { report, answer: /\bjson\b/i.test(query) ? JSON.stringify(report) : render(report,analysis || full), evidence:e };
+  const followUp = !outline && hits.length === 1 && diagnostics.length === 1 ? hits[0].domain.followUp : undefined;
+  return { report, followUp, answer: /\bjson\b/i.test(query) ? JSON.stringify(report) : render(report,analysis || full), evidence:e };
 }

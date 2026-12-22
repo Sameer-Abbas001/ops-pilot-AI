@@ -1,23 +1,141 @@
-# ⚡ Ops-Pilot — AI-Powered SRE Incident Response Platform
+# Ops-Pilot AI
 
-![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-15-000000?style=for-the-badge&logo=next.js&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
-![Neo4j](https://img.shields.io/badge/Neo4j-5-008CC1?style=for-the-badge&logo=neo4j&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-Multi--Agent-FF6B35?style=for-the-badge&logo=langchain&logoColor=white)
-![CrewAI](https://img.shields.io/badge/CrewAI-Intelligence-8B5CF6?style=for-the-badge&logo=robot&logoColor=white)
-![License](https://img.shields.io/badge/License-Apache_2.0-22D3EE?style=for-the-badge)
-![Author](https://img.shields.io/badge/Author-Sameer_Abbas-FF6B35?style=for-the-badge)
-![SSE](https://img.shields.io/badge/Streaming-SSE-00FF88?style=for-the-badge&logo=lightning&logoColor=black)
-![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=for-the-badge&logo=github-actions&logoColor=white)
+Ops-Pilot helps you investigate service failures. Describe what changed, paste a redacted error, or try a sample incident. **Quick reply** gives a short answer. **Analysis** adds diagnostic checks and possible explanations.
 
-Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orchestrator coordinates twelve specialist AI agents that classify incidents, traverse a service dependency knowledge graph, scan repositories and Terraform state, analyse telemetry, identify root causes, and generate actionable remediation plans — all streamed in real time to the operator via Server-Sent Events.
+## Run locally
 
-**Shared Oracle VM** — [Run Ops-Pilot with Qwen3 1.7B alongside AgentMatrix](deploy/oracle/qwen.md).
+You need [Git](https://git-scm.com/downloads), [Node.js 24.11 or newer](https://nodejs.org/en/download) with npm, and [Ollama](https://ollama.com/download). This setup runs the website, local sign-in and incident chat on your computer. It needs no cloud account, API key, Docker or Python.
+
+### 1. Download Gemma once
+
+Open Ollama. In a terminal, run
+
+```sh
+ollama pull gemma3:270m
+```
+
+If Ollama is unreachable, run `ollama serve` in a separate terminal and leave it open. Then retry the download.
+
+### 2. Download Ops-Pilot
+
+```sh
+git clone https://github.com/Sameer-Abbas001/ops-pilot-AI.git
+cd ops-pilot-AI/frontend
+npm ci
+```
+
+Already cloned the project? Open a terminal in the **frontend** folder and run `npm ci` there.
+
+### 3. Set up local chat
+
+In **frontend**, copy `local.env.example` to `.env.local`. Run the command for your system once. If you already have a local file, compare the values and keep your existing secrets.
+
+**Windows PowerShell**
+
+```powershell
+Copy-Item local.env.example .env.local
+```
+
+**macOS or Linux**
+
+```sh
+cp local.env.example .env.local
+```
+
+### 4. Start the app
+
+```sh
+npm run dev -- --hostname 127.0.0.1
+```
+
+Open [Ops-Pilot on your computer](http://127.0.0.1:3000/register). Create a local account with an email and a password of at least 12 characters. Sign-in data stays in `frontend/.ops-pilot/accounts.sqlite`. Chat clears on reload.
+
+### Try it
+
+- Ask **How to fix Kubernetes CrashLoopBackOff?** for a built-in answer. Look for the previous container logs and exit code check.
+- Open the [memory incident](http://127.0.0.1:3000/chat?example=memory) and select **Analyze**. Compare the new memory limit with the previous one.
+- Ask **What is a regional failover?** for an instant glossary answer. Try **How does regional failover work for a media stream?** for a general model question. The first model reply can take longer while Ollama loads Gemma.
+- For numbered questions, try the [sample text file](frontend/public/sample-incident-questions.txt). Use redacted or fictional inputs.
+
+Press **Ctrl+C** to stop the web app. Next time, open Ollama and repeat step 4 from `frontend`.
+
+### If something goes wrong
+
+| Problem | What to check |
+| --- | --- |
+| PowerShell blocks npm scripts | Use `npm.cmd` in place of `npm`. |
+| The model is unavailable | Run `ollama list` and check for `gemma3:270m`. When the app and Ollama run directly on the same machine, use `LLM_BASE_URL=http://127.0.0.1:11434` for development and production. In the Oracle Docker setup, keep `http://ollama:11434` on the shared network. Both require `LLM_PRIVATE_HTTP=true`. Restart the app after changes. |
+| The app asks for a backend or login fails | Check the filename is `frontend/.env.local` and restart the app. Use the same address and port as `CHAT_PUBLIC_ORIGIN`. |
+| Port 3000 is busy | Set `CHAT_PUBLIC_ORIGIN=http://127.0.0.1:3100`, add `--port 3100` to the start command and open that address. |
+
+## Optional local model for a small computer
+
+The example settings use Gemma 3 270M. To try [Liquid AI LFM2.5 350M](https://ollama.com/LiquidAI-dev/lfm2.5-350m/tags) on an individual computer, run
+
+```sh
+ollama pull liquidai-dev/lfm2.5-350m:q4_k_m
+```
+
+Set `LLM_MODEL=liquidai-dev/lfm2.5-350m:q4_k_m` in `frontend/.env.local` and restart the frontend. Switch back by setting `LLM_MODEL=gemma3:270m`. Both use the same local chat endpoint, one inference thread and a 2,048-token context in Lite. This changes the model for Ops-Pilot only.
+
+On a 1 GB host shared with AgentMatrix, keep both apps on the same model and limit Ollama to one loaded model. Allow for the operating system, both apps and peak inference memory. Check actual available memory under load before moving a local configuration to a shared host.
+
+## How answers work
+
+The [local answer library](frontend/app/lib/ops-library.json) supports **22,383 canonical questions** across **300 operational problems**. Each problem has six troubleshooting answers and three additional ways to use them for monitoring, handoffs and testing. This gives 2,700 single-topic questions. Within 29 related groups, 6,561 unique pairs support comparison, joint recovery and prevention. These 19,683 combined questions reuse the individual answers with guidance for each group. Reversing a pair, using aliases, switching modes and the separate 32 glossary entries do not increase the count.
+
+Try “How do I distinguish Kubernetes readiness probe failure from Kubernetes liveness probe failure?” or “What should I monitor during Kafka consumer lag?” Both modes assemble replies on demand. The app keeps the compact catalog and an index in memory. It never needs the expanded export.
+
+To check all matches locally with Python 3.11 or newer, run the following from the project root. The second command optionally creates a new compressed JSON Lines file with Quick and Analysis replies. Keep this export outside your deployment.
+
+```sh
+cd backend
+python catalog_export.py
+python catalog_export.py ../ops-pilot-questions.jsonl.gz
+```
+
+This check measures coverage of the catalog. Accuracy on new questions requires an independent evaluation.
+
+Short recognized questions use the library directly. Extra symptoms, negations or measurements prevent a short match. The app also handles known incident patterns, calculations and safety checks locally. Other questions go to the selected local model through Ollama. For complex reports, the model can prioritize read-only checks from the evidence or suggest a comparison. If validation fails, the report identifies the fallback. The small model can give confident but incorrect answers on unfamiliar topics. Verify hypotheses against your own logs before making changes.
+
+Background reading for the glossary includes [Kubernetes probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/), [autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/), [AWS on backoff and jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) and [Google SRE on canary releases](https://sre.google/workbook/canarying-releases/).
+
+### Check an answer
+
+Quick and Analysis both check for a supported calculation, format or incident pattern before asking a small model. Analysis can add reported evidence, competing explanations and assumptions. For example, try asking “At 150 requests per second with 80 ms mean latency, how many requests are in flight?” The expected average is 12 if load is stable. Changing mean to p99 removes the information needed to compute that average.
+
+The chat route checks generated replies for some contradictions, unsupported numbers and output format errors. These checks cannot establish that an answer is correct. Verify the cited signals, time window and units. An unverified reply means the tool could not validate a result. It is unsafe to use it as approval for a change.
+
+To run the offline regression tests, open `frontend` and run `npm test -- --runInBand --testTimeout=30000`. The tests exercise supported scenarios and mock provider calls. Their pass rate does not measure accuracy on new incidents.
+
+### Optional hosted fallback
+
+Leave the local settings unchanged for offline use. For a more capable model without loading its weights on your server, you can opt into a trusted OpenAI-compatible chat service. Change the following server-side settings in `frontend/.env.local` and restart Next.js. Replace all three example values. Keep this file out of Git.
+
+```dotenv
+LLM_PROVIDER=hybrid
+LLM_MODEL_ONLY=false
+LLM_FAST_CHAT=false
+LLM_BASE_URL=https://your-provider.example/v1
+LLM_API_KEY=your-server-side-key
+LLM_MODEL=your-model-name
+```
+
+Hybrid mode keeps supported local answers and evidence reports on the server. Unresolved questions may send incident text and diagnostic context to the configured service at `/v1/chat/completions`. Automated redaction is incomplete. Remove sensitive data yourself and check the provider’s retention and pricing before enabling it. Hybrid mode replaces the Ollama fallback. To switch back, restore your original Ollama settings, remove the hosted key and restart.
+
+In Lite, Quick prioritizes the leading checks. Analysis also considers competing causes and observations that would change the ranking. For instance, compare `Pool wait was 2 seconds and SQL took 50 ms` with `Pool wait was 50 ms and SQL took 2 seconds`. The first points to acquisition and the second to execution.
+
+A local index matches related symptoms and common aliases. Retrieved cases suggest checks and never establish live facts. Supported calculations include queue drain, weighted error rates, nearest-rank latencies, cache miss traffic, clock offsets and recovery objectives. The calculator skips ambiguous inputs. Validation screens generated replies for unsupported measurements, invented IDs, contradictions and incomplete replies. It can still miss mistakes, especially on unfamiliar problems.
+
+Run `npm test -- --runInBand reasoning` in `frontend` to check the numerical and diagnostic examples without calling Ollama.
+
+To test routing, run `npm test -- --runInBand ops-library` from `frontend` in a complete checkout. These tests measure coverage and routing. They do not establish 95% accuracy on new incidents.
+
+## More options
+
+The steps above run the lightweight chat. For persistent conversations, document processing and the multi-agent pipeline, see [Full local stack](#full-local-stack). Use separate frontend environment settings for that mode. The architecture and API sections below describe the full application.
+
+[Shared Gemma setup](deploy/oracle/shared-instance.md) · [Standalone Oracle setup](deploy/oracle/README.md) · [AWS setup](deploy/aws/README.md)
 
 <img width="1918" height="921" alt="Opspilot 1" src="https://github.com/user-attachments/assets/a13e19cd-2e8f-4b64-8b00-ea41c9cd17a7" />
 
@@ -25,18 +143,14 @@ Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orc
 
 ---
 
-## Table of Contents
+## Reference
 
-- [Share AgentMatrix’s existing Oracle VM and Gemma 3 model](deploy/oracle/shared-instance.md)
-- [Standalone Oracle Cloud deployment](deploy/oracle/README.md)
-- [Next.js chat without FastAPI](#nextjs-chat-without-fastapi)
-- [Try the hosted demo](#try-the-hosted-demo)
 - [Layout](#layout)
 - [Architecture Overview](#architecture-overview)
 - [Tech Stack](#tech-stack)
 - [Agent Pipeline](#agent-pipeline)
 - [Manual AWS Deployment](#manual-aws-deployment)
-- [Quick Start](#quick-start)
+- [Full local stack](#full-local-stack)
 - [API Routes](#api-routes)
 - [Authentication](#authentication)
 - [Security Guardrails](#security-guardrails)
@@ -52,52 +166,6 @@ Ops-Pilot is a multi-agent AI assistant for SRE incident response. A central orc
 - [CI/CD](#cicd)
 
 ---
-
-## Next.js chat without FastAPI
-
-For the account-backed deployment with SQLite and Bonsai on one ARM VM, see the [Oracle Cloud setup](deploy/oracle/README.md).
-
-This interview deployment runs typed Quick Reply and Analysis in Next.js with LFM3 1.7B. It needs no accounts, database, or FastAPI service. Each question is independent, and the current tab forgets the chat when reloaded.
-
-Quick Reply gives a direct answer. Analysis enables the model's thinking mode and gives it a larger reply budget to explain likely causes, supporting evidence, and what each check would confirm. The specialist-agent timeline is available in the account-backed application.
-
-In Vercel, import the repository as a Next.js project with frontend as the Root Directory. Set these project environment variables and deploy.
-
-| Variable | Value |
-| --- | --- |
-| NEXT_PUBLIC_CHAT_ONLY | true |
-| LLM_BASE_URL | The HTTPS origin of your llama.cpp server, optionally ending in /v1 |
-| LLM_MODEL | The model ID reported by that server, such as lfm3:1.7b-q4_K_M |
-| LLM_API_KEY | The matching server-side API key from your model endpoint |
-
-Vercel must be able to reach the model server. Expose it through HTTPS with API-key authentication on the model server or proxy. Keep LLM_API_KEY private in Vercel and avoid the NEXT_PUBLIC_ prefix for it. The app does not write a transcript to disk or browser storage.
-
-For local testing, set NEXT_PUBLIC_CHAT_ONLY=true, LLM_BASE_URL=http://127.0.0.1:18083, and LLM_MODEL=lfm3:1.7b-q4_K_M in frontend/.env.local, start LFM3, and run npm run dev from frontend. Open /chat and choose a response mode. Use /chat?example=tls for Quick Reply or /chat?example=memory for Analysis. Keep your existing FastAPI configuration for the account-backed application.
-
-## Database-free chat
-
-Use this deployment mode for an interview or a short public demo with typed questions. The backend opens no database connection, and accounts, saved chats, and document uploads are disabled. Replies are available in the current browser tab until it reloads or the chat is cleared.
-
-Set these values in backend/.env, keeping your existing Bonsai configuration and setting ALLOWED_ORIGINS to the frontend origin.
-
-    APP_ENV=production
-    STATELESS_CHAT=true
-    ALLOW_GUEST_ANALYSIS=false
-
-Start Bonsai and run the FastAPI process directly from the backend directory.
-
-    uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
-
-An HTTPS reverse proxy or tunnel can expose FastAPI for the deployed frontend. Use its public HTTPS URL as NEXT_PUBLIC_API_URL and redeploy the frontend. Open /chat?example=tls to run the sample or type a new question. Use the existing account-backed deployment to enable persistent history and Full Analysis.
-
-## Try the hosted demo
-
-1. Open `https://YOUR_APP_DOMAIN/chat?example=tls`. Create an account or sign in. The TLS sample stays in the composer after sign-in.
-2. Select **Send**. A useful answer should identify the likely affected load balancer, suggest checking both certificates for the same hostname, and make the fix conditional.
-3. Open `https://YOUR_APP_DOMAIN/chat?example=memory` and select **Analyze**. Watch the investigation and open **View structured analysis** when it finishes.
-4. To check uploads, download the sample questions from the home page. Attach the file in Chat and select **Send** in Quick reply. Check for one answer per numbered question.
-
-The examples use fictional incidents. For cloud setup and a clean-browser verification before sharing, follow the [AWS deployment guide](deploy/aws/README.md#4-verify-the-deployment).
 
 ## Layout
 
@@ -299,7 +367,9 @@ Synthesises all structured pipeline outputs into a human-readable Markdown narra
 
 Follow the [EC2 deployment guide](deploy/aws/README.md) for a single-host Docker Compose setup with HTTPS and a private Ollama service. The guide covers CPU and NVIDIA GPU deployments, verification, and backups.
 
-## Quick Start
+## Full local stack
+
+Use a fresh checkout or disable `NEXT_PUBLIC_CHAT_ONLY` in the frontend and set `NEXT_PUBLIC_API_URL=http://localhost:8000`. These steps are optional.
 
 ### Prerequisites
 
@@ -331,7 +401,7 @@ If you selected Ollama, also start it and load its model.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --wait ollama
-docker compose exec ollama ollama pull qwen2.5:7b
+docker compose exec ollama ollama pull gemma3:270m
 ```
 
 ### 3. Run migrations and seed the knowledge graph

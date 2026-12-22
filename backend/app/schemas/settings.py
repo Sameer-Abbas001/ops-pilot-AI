@@ -5,7 +5,7 @@ class LLMConfigPayload(BaseModel):
     provider: str = "ollama"
     api_key: str = ""
     base_url: str = ""
-    model_name: str = "qwen2.5:7b"
+    model_name: str = "gemma3:270m"
     temperature: float = 0.0
     max_retries: int = 3
 

@@ -4,7 +4,7 @@ This deployment runs the frontend, API, Celery, PostgreSQL, Neo4j, Redis, and Ol
 
 ## 1. Launch the EC2 instance
 
-In the AWS EC2 console, launch an x86-64 Ubuntu 24.04 LTS instance in a public subnet with an internet gateway. For a CPU trial with the default `qwen2.5:7b` model, start with 4 vCPUs and 16 GiB of RAM. Full incident runs can take several minutes on a CPU. For a GPU deployment, a `g5.xlarge` is a starting point. Confirm instance availability and pricing in your Region. Use an encrypted gp3 EBS root volume with at least 80 GiB for the images, database volumes, and model files. Require IMDSv2 and use a metadata response hop limit of 1.
+In the AWS EC2 console, launch an x86-64 Ubuntu 24.04 LTS instance in a public subnet with an internet gateway. For a CPU trial with the default `gemma3:270m` model, start with 4 vCPUs and 16 GiB of RAM. Full incident runs can take several minutes on a CPU. For a GPU deployment, a `g5.xlarge` is a starting point. Confirm instance availability and pricing in your Region. Use an encrypted gp3 EBS root volume with at least 80 GiB for the images, database volumes, and model files. Require IMDSv2 and use a metadata response hop limit of 1.
 
 Create a security group with these inbound rules. Keep outbound internet access for packages, model downloads, and TLS certificate issuance.
 
@@ -34,7 +34,7 @@ nano .aws.env
 
 Set `APP_DOMAIN` to your DNS hostname, such as `ops.example.com`. Set `APP_ALLOWED_CIDRS` to a space-separated list of operator IPs or CIDRs in quotes, such as `"203.0.113.20/32 198.51.100.12/32"`. Use four separate outputs of `openssl rand -hex 32` for `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `SECRET_KEY`, and `APP_SECRETS_KEY`. Keep the file with encrypted backups. PostgreSQL and Neo4j initialize their passwords on fresh volumes. Changing the file later requires rotating the password in the corresponding database too.
 
-`LLM_MODEL` defaults to `qwen2.5:7b`. Pick a locally runnable Ollama model with structured output and tool support if you override it. `OLLAMA_CONTEXT_LENGTH` defaults to 8192 tokens. The backend and CrewAI share one model and endpoint. Document conversion and PII scrubbing run locally in MarkItDown and Presidio. Optional search, OAuth, and infrastructure integrations use their respective external services. [Ollama model card](https://ollama.com/library/qwen2.5:7b) · [Ollama configuration](https://docs.ollama.com/faq)
+`LLM_MODEL` defaults to `gemma3:270m`. Pick a locally runnable Ollama model with structured output and tool support if you override it. `OLLAMA_CONTEXT_LENGTH` defaults to 8192 tokens. The backend and CrewAI share one model and endpoint. Document conversion and PII scrubbing run locally in MarkItDown and Presidio. Optional search, OAuth, and infrastructure integrations use their respective external services. [Ollama model card](https://ollama.com/library/gemma3:270m) · [Ollama configuration](https://docs.ollama.com/faq)
 
 Email and password sign-in works with the base configuration. To enable OAuth, set the relevant client ID and secret and register the exact callback URL with its provider.
 

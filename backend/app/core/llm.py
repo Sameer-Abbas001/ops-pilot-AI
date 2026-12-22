@@ -22,7 +22,6 @@ def get_llm(
         max_retries=settings.LLM_MAX_RETRIES if max_retries is None else max_retries,
         timeout=settings.LLM_TIMEOUT_SECONDS,
         max_tokens=settings.LLM_MAX_TOKENS,
-        **({"reasoning_effort": "none"} if settings.SHARED_QWEN else {}),
         stream_usage=False,
         use_responses_api=False,
     )

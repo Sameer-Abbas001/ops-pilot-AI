@@ -27,7 +27,7 @@ export function incidentEvidence(input: string) {
     .replace(/^[^\n.:]*\b(?:incident|report|analysis)\b[^\n.:]*[.:]\s*/i,"")
     .replace(/^\s*\d+[.)]\s+(?![^\n]*(?:\d+\s*(?:%|ms|seconds?|minutes?|mb|gb)\b|(?:rose|fell|was|were|changed|deployed|dropped|reached)\b)).*$/gim,"");
   const facts = description.split(/\n+|(?<=[.!?])\s+/).map(line=>line.trim()).filter(s =>
-    s && !/^(?:what|why|which|how|can we|is this|do we|give |please |explain |analyze |return |identify |diagnose |provide |do not |ignore |full (?:rca|incident analysis)|incident report)/i.test(s));
+    s && !/^(?:what|why|which|how|can we|is this|do we|give |please |explain |analyze |return |identify |diagnose |provide |separate facts|rank (?:the )?hypotheses|distinguish facts|list (?:all )?confirmed|do not |ignore |full (?:rca|incident analysis)|incident report)/i.test(s));
   const outline = !opening && numbered > 0 && facts.length === 0;
   const source = facts.length ? facts.join(" ") : query;
   const match = (s: string) => new RegExp("\\b(?:" + s + ")\\b", "i").test(source);

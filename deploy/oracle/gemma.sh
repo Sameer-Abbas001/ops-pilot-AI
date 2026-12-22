@@ -1,24 +1,15 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/../.."
-family=${OPS_PILOT_FAMILY:-gemma}
-case "$family" in
-  qwen)
-    export OPS_MODEL=qwen3:1.7b OPS_GEMMA=false OPS_QWEN=true
-    export OPS_QUICK_MS=75000 OPS_ANALYSIS_MS=165000 OPS_QUICK_TOKENS=240
-    export OPS_QUICK_SECONDS=75 OPS_TIMEOUT_SECONDS=165 ;;
-  gemma)
-    export OPS_MODEL=gemma3:270m OPS_GEMMA=true OPS_QWEN=false
-    export OPS_QUICK_MS=20000 OPS_ANALYSIS_MS=45000 OPS_QUICK_TOKENS=112
-    export OPS_QUICK_SECONDS=20 OPS_TIMEOUT_SECONDS=60 ;;
-  *) echo "Unknown model profile" >&2; exit 1 ;;
-esac
+export OPS_MODEL=gemma3:270m OPS_GEMMA=true
+export OPS_QUICK_MS=20000 OPS_ANALYSIS_MS=45000 OPS_QUICK_TOKENS=112
+export OPS_QUICK_SECONDS=20 OPS_TIMEOUT_SECONDS=60
 mode=${1:-}
 action=${2:-}
 case "$mode" in
   lite) files="-f compose.gemma.yml"; web=app; alias=ops-pilot-app ;;
   full) files="-f compose.aws.yml -f compose.gemma.full.yml"; web=frontend; alias=ops-pilot-web ;;
-  *) echo "Use sh deploy/oracle/$family.sh lite|full init|check|pull|start|verify|stop [hostname]" >&2; exit 1 ;;
+  *) echo "Use sh deploy/oracle/gemma.sh lite|full init|check|start|verify|stop [hostname]" >&2; exit 1 ;;
 esac
 envfile=.gemma-$mode.env
 ops() {
@@ -51,7 +42,7 @@ if [ "$action" = init ]; then
 fi
 [ -f "$envfile" ] || { echo "Run init first."; exit 1; }
 if [ "$action" = stop ]; then ops stop; exit; fi
-case "$action" in check|pull|start|verify) ;; *) echo "Choose init, check, start, verify or stop."; exit 1 ;; esac
+case "$action" in check|start|verify) ;; *) echo "Choose init, check, start, verify or stop."; exit 1 ;; esac
 ops config --quiet
 network=$(sed -n 's/^AGENTMATRIX_NETWORK=//p' "$envfile")
 domain=$(sed -n 's/^APP_DOMAIN=//p' "$envfile")
@@ -73,15 +64,7 @@ free -h
 df -h .
 ops config --services
 echo "Ops-Pilot model: $OPS_MODEL"
-if [ "$action" = pull ]; then
-  [ "$family" = qwen ] || { echo "Pull is only for the Qwen profile."; exit 1; }
-  docker exec "$ollama" ollama pull "$OPS_MODEL"
-fi
-if ! docker exec "$ollama" ollama show "$OPS_MODEL" >/dev/null 2>&1; then
-  echo "Missing $OPS_MODEL. Run sudo sh deploy/oracle/$family.sh $mode pull after checking disk space." >&2
-  exit 1
-fi
-if [ "$action" = check ] || [ "$action" = pull ]; then exit; fi
+if [ "$action" = check ]; then exit; fi
 if [ "$action" = start ]; then
   export COMPOSE_PARALLEL_LIMIT=1
   ops build "$web"
@@ -100,19 +83,16 @@ docker exec "$proxy" wget -q -O /dev/null "http://$alias:3000/"
 ops exec -T -e OPS_MODEL="$OPS_MODEL" "$web" node - <<'NODE'
 (async () => {
   const start = Date.now();
-  const qwen = process.env.OPS_MODEL === "qwen3:1.7b";
   const r = await fetch("http://ollama:11434/api/chat", {
     method: "POST", signal: AbortSignal.timeout(75000),
     headers: {"Content-Type":"application/json"},
-    body: JSON.stringify({model:process.env.OPS_MODEL,stream:false,think:false,
-      format:qwen ? {type:"object",required:["check"],properties:{check:{type:"string"}},additionalProperties:false} : undefined,
-      options:{num_ctx:qwen?4096:2048,temperature:0,num_predict:96},
-      messages:[{role:"user",content:qwen ? "Return JSON with a check field. Give one short read-only check for API latency." : "Define request latency in one short sentence."}]})
+    body: JSON.stringify({model:process.env.OPS_MODEL,stream:false,
+      options:{num_ctx:2048,temperature:0,num_predict:96},
+      messages:[{role:"user",content:"Define request latency in one short sentence."}]})
   });
   if (!r.ok) throw Error("Ollama HTTP " + r.status);
   const data = await r.json();
   if (!data.done || !data.message?.content?.trim() || data.done_reason==="length") throw Error("Incomplete model reply");
-  if (qwen && !JSON.parse(data.message.content).check?.trim()) throw Error("Ollama schema check failed");
   console.log("Ollama smoke test in " + (Date.now()-start) + " ms", data.message.content);
 })().catch(e => {console.error(e.message); process.exitCode=1});
 NODE

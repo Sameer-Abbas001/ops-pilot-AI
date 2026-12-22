@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 :root {
+  --font-jetbrains-mono: "JetBrains Mono Variable";
+  --font-space-grotesk: "Space Grotesk Variable";
   color-scheme: dark;
   --nav-height: 65px;
   --plasma: #68edbf;
