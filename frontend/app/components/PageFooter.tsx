@@ -1,19 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { Zap } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 export default function PageFooter() {
   const pathname = usePathname();
 
   return (
-    <footer className="border-t border-border-1 py-8">
-      <div className="max-w-7xl mx-auto px-6 flex flex-wrap gap-4 items-center justify-between text-xs text-chrome-dim font-mono">
+    <footer className="site-footer">
+      <div className="footer-inner">
         <div className="flex flex-wrap items-center gap-2">
-          <Zap size={12} className="text-plasma" />
           <span>ops-pilot v0.1.0</span>
-          <span className="text-border-2">•</span>
+          <span className="footer-rule" aria-hidden="true" />
           <span>
             Created by{" "}
             <a
@@ -23,7 +21,7 @@ export default function PageFooter() {
               Sameer Abbas
             </a>
           </span>
-          <span className="text-border-2">•</span>
+          <span className="footer-rule" aria-hidden="true" />
           <span>Apache 2.0 License</span>
         </div>
         <div className="flex items-center gap-4">

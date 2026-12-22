@@ -1,7 +1,3 @@
-.incident-workspace {
-  background: radial-gradient(ellipse at 70% 0%, color-mix(in srgb, var(--plasma) 9%, transparent), transparent 60%), var(--void);
-}
-
 .workspace-shell {
   width: min(1720px, calc(100% - 40px));
   margin-inline: auto;
@@ -89,4 +85,56 @@
 .workspace-panes[data-stateless="true"] .workspace-chat {
   display: flex;
   height: max(385px, calc(100dvh - var(--nav-height) - 37px));
+}
+.workspace-pane { border-radius: 8px; }
+.workspace-composer {
+  margin: 12px;
+  padding: 8px;
+  border: 1px solid var(--border-2);
+  border-radius: 8px;
+  align-items: flex-end;
+}
+.workspace-composer:focus-within { border-color: var(--plasma); }
+.workspace-composer textarea {
+  border: 0;
+  background: transparent;
+  padding: 8px;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+.workspace-composer > button { height: 44px; border-radius: 6px; }
+.workspace-composer > button:first-of-type { border: 0; }
+.workspace-welcome {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 100%;
+  gap: 16px;
+  text-align: center;
+  padding-block: 20px;
+}
+.workspace-welcome svg { color: var(--plasma); }
+.workspace-welcome p { color: var(--chrome-dim); max-width: 42ch; }
+.workspace-chat-header > div:last-child { flex-shrink: 0; max-width: 100%; }
+.workspace-chat-header :is(select,button) { font-size: .875rem; }
+.workspace-chat-header p { font-family: var(--body-face); font-size: .875rem; }
+.workspace-panes[data-stateless="true"] .workspace-chat { min-height: 540px; }
+@media (min-width: 1141px) and (max-width: 1480px), (max-width: 760px) {
+  .workspace-panes[data-stateless="false"] .workspace-chat-header { align-items: start; flex-direction: column; gap: 8px; }
+  .workspace-chat-header > div:last-child { justify-content: start; }
+}
+@media (max-width: 760px) {
+  .workspace-chat-header { align-items: start; flex-direction: column; gap: 8px; }
+  .workspace-pane.workspace-chat { min-height: 600px; }
+  .workspace-chat-header :is(select,button) { font-size: .8rem; }
+  .workspace-composer { display: grid; grid-template-columns: auto 1fr; margin: 8px; }
+  .workspace-composer textarea {
+    grid-area: 1 / 1 / 2 / -1;
+    field-sizing: content;
+    max-height: min(36dvh, 300px);
+  }
+  .workspace-composer > button:last-child { justify-self: end; }
+  .workspace-welcome { gap: 8px; padding-block: 4px; }
+  .workspace-welcome h2 { font-size: 1.65rem; }
+  .workspace-welcome svg { display: none; }
 }

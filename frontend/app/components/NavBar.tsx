@@ -42,7 +42,7 @@ export default function NavBar({ variant = "inner" }: { variant?: NavVariant }) 
     <header className={variant === "workspace" ? "site-header site-header--workspace" : "site-header"}>
       <div className="site-nav">
         <Link href="/" className="site-brand" onClick={() => setOpen(false)}>
-          <span className="site-brand-mark"><AudioWaveform size={19} /></span>
+          <span className="site-brand-mark"><AudioWaveform size={24} strokeWidth={2.2} /></span>
           <span>ops<span className="site-brand-accent">-pilot</span></span>
         </Link>
         <nav aria-label="Main navigation" id="site-navigation" className="site-nav-links" data-open={open}>
@@ -60,7 +60,7 @@ export default function NavBar({ variant = "inner" }: { variant?: NavVariant }) 
         <div className="site-nav-actions">
           {home && (
             <Link href="/chat" className={runtime?.chat_auth_required && !runtime.chat_account ? "site-launch site-launch--guest" : "site-launch"} onClick={() => setOpen(false)}>
-              LAUNCH <ArrowUpRight size={15} />
+              <span className="launch-label">LAUNCH</span><ArrowUpRight size={15} aria-hidden="true" />
             </Link>
           )}
           <ProfileMenu />

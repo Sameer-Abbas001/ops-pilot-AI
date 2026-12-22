@@ -1,16 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Check, FileText, Network, Zap } from "lucide-react";
+import { Check, FileText, Network, Zap } from "lucide-react";
 import { useState } from "react";
 import { exampleHref } from "../lib/examples";
 
 const modes = {
   quick: {
-    title: "Find your next check.",
+    title: "Quick triage",
     description: "Get a likely cause, read-only checks, and a conditional mitigation. Upload a numbered question list to work through it in one reply.",
-    href: exampleHref("/chat", "tls"),
-    action: "Try the TLS example",
     response: [
       { label: "Hypothesis", text: "One load balancer likely still serves the expired certificate." },
       { label: "Read-only checks", text: "Compare both certificates for the same hostname and inspect the affected listener." },
@@ -18,10 +16,8 @@ const modes = {
     ],
   },
   analysis: {
-    title: "Follow the evidence.",
+    title: "A deeper investigation",
     description: "Coordinate specialist agents, inspect their evidence, and follow the analysis as it streams. Use this mode when an incident spans several systems.",
-    href: exampleHref("/chat", "memory"),
-    action: "Try the memory-limit example",
     response: [
       { label: "Classify the incident", text: "Identify the affected service and the reported symptoms." },
       { label: "Trace the evidence", text: "Compare recent changes, dependencies, and operational signals." },
@@ -33,11 +29,11 @@ const modes = {
 const standaloneModes = {
   quick: {
     ...modes.quick,
-    description: "Get a likely cause, read-only checks, and a conditional mitigation. Attach a numbered text list to answer each question in order.",
+    description: "Get a likely cause, checks, and a possible fix. Attach numbered questions for answers in order.",
   },
   analysis: {
     ...modes.analysis,
-    description: "Use Bonsai to weigh possible causes, identify missing evidence, and plan validation for a complex incident.",
+    description: "Weigh possible causes, identify missing evidence, and plan validation for a complex incident.",
     response: [
       { label: "Leading hypothesis", text: "The new memory limit likely explains the restart loop." },
       { label: "Evidence to check", text: "Verify the effective limit, termination reason, and memory before restarts." },
@@ -63,18 +59,20 @@ export default function ModePreview({ standalone = false }: { standalone?: boole
         </div>
         <h3>{selected.title}</h3>
         <p>{selected.description}</p>
-        <div className="flex flex-wrap gap-x-5 gap-y-3">
-          <Link href={selected.href} className="ops-text-link">
-            {selected.action} <ArrowUpRight size={17} />
-          </Link>
-          {mode === "quick" && (
-            <a href="/sample-incident-questions.txt" download className="ops-text-link">
-              Download sample questions
-            </a>
+        <div className="mode-actions">
+          {mode === "quick" ? (
+            <>
+              <Link href={exampleHref("/chat", "tls")} className="ops-text-link">Try the TLS example</Link>
+              <a href="/sample-incident-questions.txt" download className="ops-text-link">
+                Download sample questions
+              </a>
+            </>
+          ) : (
+            <Link href={exampleHref("/chat", "memory")} className="ops-text-link">Try the memory-limit example</Link>
           )}
         </div>
       </div>
-      <div className="mode-sample" aria-live="polite">
+      <div key={mode} className="mode-sample" aria-live="polite">
         <div className="mode-sample-title">
           <FileText size={15} />
           <span>{mode === "quick" ? "Sample incident reply" : standalone ? "Sample incident analysis" : "Sample investigation workflow"}</span>

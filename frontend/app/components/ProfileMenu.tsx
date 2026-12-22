@@ -19,7 +19,7 @@ import { useRuntimeSettings } from "./RuntimeSettingsProvider";
 export default function ProfileMenu() {
   const [open, setOpen] = useState(false);
   const [authed, setAuthed] = useState(false);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<"dark" | "light">("light");
   const router = useRouter();
   const runtime = useRuntimeSettings();
   const standalone = isChatOnlyEnabled() || runtime?.stateless_chat;
@@ -36,7 +36,8 @@ export default function ProfileMenu() {
 
   useEffect(() => {
     try {
-      const initialTheme = localStorage.getItem("ops-pilot-theme") === "light" ? "light" : "dark";
+      const preference = localStorage.getItem("ops-pilot-theme") ?? document.documentElement.dataset.theme;
+      const initialTheme = preference === "light" ? "light" : "dark";
       setTheme(initialTheme);
       document.documentElement.dataset.theme = initialTheme;
     } catch {

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/newsreader/standard.css";
 import "@fontsource-variable/space-grotesk";
 import Script from "next/script";
 import { RuntimeSettingsProvider } from "./components/RuntimeSettingsProvider";
@@ -20,10 +21,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <body>
         <Script id="ops-pilot-theme" strategy="beforeInteractive">
-          {`try { document.documentElement.dataset.theme = localStorage.getItem('ops-pilot-theme') === 'light' ? 'light' : 'dark'; localStorage.removeItem('ops_pilot_github_config'); localStorage.removeItem('ops_pilot_terraform_config'); } catch {}`}
+          {`try { document.documentElement.dataset.theme = localStorage.getItem('ops-pilot-theme') === 'dark' ? 'dark' : 'light'; localStorage.removeItem('ops_pilot_github_config'); localStorage.removeItem('ops_pilot_terraform_config'); } catch {}`}
         </Script>
         <RuntimeSettingsProvider>{children}</RuntimeSettingsProvider>
       </body>

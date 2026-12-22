@@ -254,6 +254,8 @@ const workspacePanels = [
   { id: "activity", label: "Activity", icon: Activity },
 ] as const;
 
+const openingMessage = "Describe what changed, when the problem started, and which service is affected.";
+
 function newSession(): ChatSessionLocal {
   return {
     id: crypto.randomUUID(),
@@ -263,8 +265,7 @@ function newSession(): ChatSessionLocal {
     messages: [
       {
         role: "assistant",
-        content:
-          "Describe what changed, when the problem started, and which service is affected.",
+        content: openingMessage,
       },
     ],
     explainabilityEvents: [],
@@ -797,7 +798,7 @@ function ExplainabilityModal({
               <p className="text-[11px] text-red-400 font-mono uppercase tracking-widest mb-2">
                 ⚠ Error
               </p>
-              <p className="text-xs text-red-300 font-mono leading-relaxed whitespace-pre-wrap">
+              <p className="text-xs text-ember font-mono leading-relaxed whitespace-pre-wrap">
                 {ev.errorInfo}
               </p>
             </div>
@@ -1760,6 +1761,7 @@ export default function ChatPage() {
   }
 
   if (!activeSession) return null;
+  const welcome = messages.length === 1 && messages[0].role === "assistant" && messages[0].content === openingMessage;
 
   return (
     <div className="incident-workspace min-h-screen bg-void text-chrome">
@@ -1950,7 +1952,7 @@ export default function ChatPage() {
             </div>
           </div>
 
-          {exampleId && (
+          {exampleId && (!welcome || sampleSignInRequired) && (
             <section aria-label="Sample incident" className="border-b border-border-1 bg-surface-2 px-4 py-3">
               <p className="text-sm font-semibold">{incidentExamples[exampleId].title}</p>
               {sampleSignInRequired ? (
@@ -1967,7 +1969,7 @@ export default function ChatPage() {
 
           <div className="relative flex-1 min-h-0">
             <ScrollControls
-              show={showChatScrollControls}
+              show={!welcome && showChatScrollControls}
               onTop={() =>
                 chatTopRef.current?.scrollIntoView({
                   behavior: "smooth",
@@ -1987,10 +1989,16 @@ export default function ChatPage() {
             <div
               ref={messagesScrollRef}
               onScroll={updateChatScrollControls}
-              className="workspace-messages h-full overflow-y-auto space-y-4"
+              className={welcome ? "workspace-messages h-full overflow-y-auto" : "workspace-messages h-full overflow-y-auto space-y-4"}
             >
               <div ref={chatTopRef} />
-              {messages.map((message, index) => (
+              {welcome && !sampleSignInRequired ? (
+                <div className="workspace-welcome">
+                  <Terminal aria-hidden="true" size={28} />
+                  <h2>{exampleId ? incidentExamples[exampleId].title : "What happened?"}</h2>
+                  <p>{exampleId ? "This sample uses fictional data. Edit the question below or send it as written." : openingMessage}</p>
+                </div>
+              ) : messages.map((message, index) => (
                 <motion.div
                   key={`${message.role}-${index}`}
                   initial={{ opacity: 0, y: 10 }}
@@ -2044,7 +2052,7 @@ export default function ChatPage() {
 
           <form
             onSubmit={submitIncident}
-            className="workspace-composer border-t border-border-1 flex"
+            className="workspace-composer flex"
           >
             <input
               ref={fileRef}
@@ -2069,6 +2077,7 @@ export default function ChatPage() {
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleKeyDown}
               aria-label="Incident description"
+              rows={exampleId && input === incidentExamples[exampleId].prompt ? 5 : 2}
               placeholder={questionList ? "Send all questions, or type “Answer question 2”…" : "Describe an incident or ask a question…"}
               className="flex-1 min-w-0 min-h-[52px] max-h-36 resize-y bg-surface-2 border border-border-1 rounded-lg px-3 py-3 text-sm text-chrome placeholder:text-chrome-dim focus:outline-none focus:border-plasma"
             />

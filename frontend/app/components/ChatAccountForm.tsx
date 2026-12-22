@@ -2,9 +2,9 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, AudioWaveform, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import { updateChatAccount } from "../lib/apis";
-import { exampleHref, readExample, type IncidentExampleId } from "../lib/examples";
+import { exampleHref, incidentExamples, readExample, type IncidentExampleId } from "../lib/examples";
 import NavBar from "./NavBar";
 import { useRuntimeSettings } from "./RuntimeSettingsProvider";
 
@@ -45,14 +45,10 @@ export default function ChatAccountPage({ register = false }: { register?: boole
   const iconClass = "pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-chrome-dim";
 
   return (
-    <div className="grid-bg min-h-screen bg-void text-chrome">
+    <div className="account-page min-h-screen bg-void text-chrome">
       <NavBar variant="auth" />
       <main className="grid min-h-[100svh] place-items-center px-4 pb-10 pt-24">
-        <section className="w-full max-w-md min-w-0 rounded-2xl border border-border-1 bg-surface-1 p-6 shadow-xl sm:p-9">
-          <div className="mb-6 flex items-center gap-3 text-plasma">
-            <span className="site-brand-mark"><AudioWaveform size={20} aria-hidden="true" /></span>
-            <span className="font-mono text-xs font-semibold uppercase tracking-widest">Incident Chat</span>
-          </div>
+        <section className="account-sheet">
           {runtime === null ? (
             <div role="alert">
               <p>Account services are temporarily unavailable.</p>
@@ -68,6 +64,12 @@ export default function ChatAccountPage({ register = false }: { register?: boole
           ) : (
             <>
               <h1 className="text-3xl font-bold tracking-tight">{register ? "Create your account" : "Sign in to Ops-Pilot"}</h1>
+              {example && (
+                <div className="account-sample">
+                  <strong>{incidentExamples[example].title}</strong>
+                  <p>{incidentExamples[example].prompt}</p>
+                </div>
+              )}
               <form className="mt-7 grid gap-5" onSubmit={submit}>
                 <div className="grid gap-2">
                   <label htmlFor="account-email" className="text-sm font-semibold">Email address</label>
